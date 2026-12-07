@@ -189,25 +189,6 @@ internal sealed class AppearanceGenerator : IAppearanceGenerator
             throw new PlumePdfException("PLUME6044", $"Character U+{unencodable:X4} in the fill value has no code in /DA font '/{fontName}'; refusing to generate a wrong appearance (use a /DR font covering the text, or the NeedAppearances escape hatch).");
         }
 
-        double MeasureAtOne(string s)
-        {
-            if (!font.Encoder.TryEncode(s, out var bytes, out _) || bytes is null)
-            {
-                return 0;
-            }
-
-            var total = 0.0;
-            var span = bytes.AsSpan();
-            while (!span.IsEmpty)
-            {
-                font.Metrics.DecodeNext(span, out var consumed, out _, out var advance);
-                total += advance;
-                span = span[Math.Max(consumed, 1)..];
-            }
-
-            return total / 1000.0;
-        }
-
         var quadding = 0;
         if (widget.TryGetValue(AcroFormNames.Q, out var qValue) && qValue is PdfNumber q && q.TryToInt32(out var declaredQ) && declaredQ is >= 0 and <= 2)
         {
@@ -217,11 +198,50 @@ internal sealed class AppearanceGenerator : IAppearanceGenerator
         var multiline = widget.TryGetValue(AcroFormNames.Ff, out var ffValue)
             && ffValue is PdfNumber ff && ff.TryToInt32(out var flags) && (flags & MultilineFlagBit) != 0;
 
-        var (effectiveSize, lines) = VariableTextLayout.Layout(text, MeasureAtOne, width, height, fontSize, quadding, multiline, out var truncated);
+        var truncated = EmitText(csb, text, parsed, font, quadding, multiline, width, height, streamResources);
         if (truncated)
         {
             diagnostics?.Add(new PdfDiagnostic("PLUME6046", DiagnosticSeverity.Warning, "Multiline fill value did not fit the widget's rectangle; trailing lines were omitted from the generated appearance (the full value is still in /V)."));
         }
+    }
+
+    /// <summary>Width of <paramref name="s"/> at font size 1: its encoded bytes' advances summed in glyph space, over 1000.</summary>
+    private static double MeasureAtOne(ResolvedFormFont font, string s)
+    {
+        if (!font.Encoder.TryEncode(s, out var bytes, out _) || bytes is null)
+        {
+            return 0;
+        }
+
+        var total = 0.0;
+        var span = bytes.AsSpan();
+        while (!span.IsEmpty)
+        {
+            font.Metrics.DecodeNext(span, out var consumed, out _, out var advance);
+            total += advance;
+            span = span[Math.Max(consumed, 1)..];
+        }
+
+        return total / 1000.0;
+    }
+
+    /// <summary>
+    /// The shared text emit: lays <paramref name="text"/> out in a <paramref name="width"/> x
+    /// <paramref name="height"/> box and writes the positioned, colored <c>Tj</c> lines plus the
+    /// stream's font resource. Returns whether a multiline layout had to omit trailing lines.
+    /// </summary>
+    private static bool EmitText(
+        ContentStreamBuilder csb,
+        string text,
+        DefaultAppearanceParser.Parsed parsed,
+        ResolvedFormFont font,
+        int quadding,
+        bool multiline,
+        double width,
+        double height,
+        PdfDictionary streamResources)
+    {
+        var (effectiveSize, lines) = VariableTextLayout.Layout(text, s => MeasureAtOne(font, s), width, height, parsed.FontSize, quadding, multiline, out var truncated);
 
         var fontDir = new PdfDictionary();
         fontDir.Set(PdfName.Get(TextFontResource), font.ResourceValue);
@@ -241,6 +261,7 @@ internal sealed class AppearanceGenerator : IAppearanceGenerator
         }
 
         csb.EndText().RestoreState();
+        return truncated;
     }
 
     private void GenerateButtonMark(ContentStreamBuilder csb, PdfDictionary widget, double width, double height, PdfDictionary streamResources, ObjectRegistry registry)
