@@ -31,6 +31,16 @@ only by diffing output. Entries land in the same change as the behavior they des
 
 ### Fixed
 
+- **`Rasterize` left a checked check box or radio button blank when it had no `/AP` (#102).**
+  With `RenderAnnotations = true`, an on-state button widget that stores no appearance (and any
+  button in a `NeedAppearances` document) had its mark generated but painted nothing, with no
+  diagnostic: the mark's font lived in the render's private scratch registry and the appearance
+  was painted through the document's own, where the font did not resolve. A synthesized widget
+  appearance is now painted through the registry it was generated in. Text fields were not
+  affected. `FillForm` and `FlattenForm` output is unchanged.
+- Text shown with a font resource name that `/Resources` `/Font` does not hold is still not
+  painted, but now records the new `PLUME7755` (`Warning`), once per name per `Rasterize` call,
+  instead of vanishing silently.
 - **`Rasterize` drew no text for fonts written by macOS Preview/Quartz (#98).** Those subset
   TrueType fonts carry a single `cmap` subtable — Macintosh Roman `(1,0)` in format 6 (or 0) —
   which was not read, so every glyph was dropped with no diagnostic: filled-in form text,

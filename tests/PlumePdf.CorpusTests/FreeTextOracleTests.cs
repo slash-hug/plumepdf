@@ -151,11 +151,11 @@ public class FreeTextOracleTests
     }
 
     // Any channel visibly below white: border, fill or text.
-    private static int NonWhitePixels(RasterImageFrame frame, (double X0, double Y0, double X1, double Y1) box) =>
+    internal static int NonWhitePixels(RasterImageFrame frame, (double X0, double Y0, double X1, double Y1) box) =>
         CountPixels(frame, box, static (r, g, b) => Math.Min(r, Math.Min(g, b)) < 200);
 
     // Luma below mid-grey: dark or saturated text, never a pale fill.
-    private static int DarkPixels(RasterImageFrame frame, (double X0, double Y0, double X1, double Y1) box) =>
+    internal static int DarkPixels(RasterImageFrame frame, (double X0, double Y0, double X1, double Y1) box) =>
         CountPixels(frame, box, static (r, g, b) => ((r * 299) + (g * 587) + (b * 114)) / 1000 < 128);
 
     private static RasterImageFrame Crop(RasterImageFrame frame, (double X0, double Y0, double X1, double Y1) box)

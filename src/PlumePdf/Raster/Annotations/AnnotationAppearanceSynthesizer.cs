@@ -22,7 +22,8 @@ namespace PlumePdf.Raster.Annotations;
 /// document's own. The returned stream is painted against the document's real registry, so
 /// everything it references — fonts in its <c>/Resources</c> above all — must either be a direct
 /// (inline) object or already exist in the document; a reference to a scratch-allocated object
-/// does not resolve at paint time. It must not throw for a document-shaped failure; it declines
+/// does not resolve at paint time (the widget seam differs: it hands its scratch registry back
+/// to paint through). It must not throw for a document-shaped failure; it declines
 /// instead.
 /// </para>
 /// </remarks>

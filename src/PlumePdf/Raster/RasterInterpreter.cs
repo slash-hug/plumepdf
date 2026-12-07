@@ -476,6 +476,14 @@ internal static class RasterInterpreter
 
             if (LookupResource(resources, "Font", state.FontResourceName, objects) is not PdfDictionary fontDict)
             {
+                // The missing resource is itself the deviation: without this the text simply
+                // vanishes, which is how a synthesized appearance whose font did not resolve
+                // once rendered blank unnoticed.
+                if (activeRenderFonts.TryClaimMissingFontResourceNotice(state.FontResourceName))
+                {
+                    diagnostics?.Add(new PdfDiagnostic("PLUME7755", DiagnosticSeverity.Warning, $"The /Font resource \"{state.FontResourceName}\" selected by a Tf operator is missing from /Resources /Font, or is not a dictionary; text shown with it was not painted."));
+                }
+
                 return;
             }
 

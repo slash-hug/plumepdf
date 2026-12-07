@@ -25,6 +25,7 @@ internal sealed class RenderFontFactory
     private readonly FontReadLimits _limits;
     private readonly Dictionary<PdfDictionary, RenderFont?> _cache = new(ReferenceEqualityComparer.Instance);
     private bool _renderModeNoticed;
+    private HashSet<string>? _missingFontResourcesNoticed;
 
     public RenderFontFactory(IObjectSource objects, PdfFilterRegistry filters, PdfOptions options, DiagnosticCollection? diagnostics)
     {
@@ -55,6 +56,14 @@ internal sealed class RenderFontFactory
         _renderModeNoticed = true;
         return true;
     }
+
+    /// <summary>
+    /// Claims the one-per-render notice for a <c>/Font</c> resource name that does not resolve
+    /// (<c>PLUME7755</c>): <see langword="true"/> the first time <paramref name="resourceName"/>
+    /// is offered, so a page showing a thousand strings in a missing font reports it once.
+    /// </summary>
+    public bool TryClaimMissingFontResourceNotice(string resourceName) =>
+        (_missingFontResourcesNoticed ??= new HashSet<string>(StringComparer.Ordinal)).Add(resourceName);
 
     /// <summary>Returns the cached render font for <paramref name="fontDict"/>, building it (and its diagnostics) on first access.</summary>
     public RenderFont? GetOrBuild(PdfDictionary fontDict)
