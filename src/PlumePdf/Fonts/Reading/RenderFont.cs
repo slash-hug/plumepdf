@@ -33,6 +33,7 @@ internal sealed class RenderFont
     // bundled substitute program that failed to parse under the configured limits).
     private readonly SfntFont? _sfnt;          // embedded TrueType (/FontFile2) or CFF-OpenType (/FontFile3 OpenType).
     private readonly CmapTable? _sfntCmap;      // the embedded sfnt's own cmap, for simple (non-CID) code->GID.
+    private readonly CmapTable? _sfntMacCmap;   // the embedded sfnt's (1,0) subtable, keyed by Mac OS Roman code (§9.6.6.4).
     private readonly CffParser? _cff;           // bare CFF — name-keyed simple (Type1C/bundled Foxit substitute) or CID-keyed (/FontFile3).
     private readonly Type1Parser? _type1;       // embedded Type1 (/FontFile), glyph-name keyed.
     private readonly TrueTypeFontProgram? _substituteFont; // a bundled Liberation face (non-embedded fallback).
@@ -62,6 +63,7 @@ internal sealed class RenderFont
         FontReadLimits limits,
         SfntFont? sfnt = null,
         CmapTable? sfntCmap = null,
+        CmapTable? sfntMacCmap = null,
         CffParser? cff = null,
         Type1Parser? type1 = null,
         TrueTypeFontProgram? substituteFont = null,
@@ -76,6 +78,7 @@ internal sealed class RenderFont
         _limits = limits;
         _sfnt = sfnt;
         _sfntCmap = sfntCmap;
+        _sfntMacCmap = sfntMacCmap;
         _cff = cff;
         _type1 = type1;
         _substituteFont = substituteFont;
@@ -168,7 +171,8 @@ internal sealed class RenderFont
 
         // Embedded simple font (TrueType/OpenType): §9.6.6.4 code->glyph. Try the Unicode the
         // encoding resolved (the (3,1) cmap path), then the symbolic (3,0) conventions (0xF0xx
-        // then the bare code) that symbol fonts use with no /Encoding.
+        // then the bare code) that symbol fonts use with no /Encoding, and last the Macintosh
+        // Roman (1,0) subtable.
         if (_sfntCmap is not null)
         {
             var rune = FirstRune(unicode);
@@ -189,8 +193,25 @@ internal sealed class RenderFont
                     return TryOutlineByGid(rawGid, out outline);
                 }
             }
+        }
 
-            return false;
+        if (_sfntMacCmap is not null)
+        {
+            // §9.6.6.4, (1,0) subtable. A nonsymbolic font goes code -> glyph name (the resolved
+            // /Encoding) -> Mac OS Roman code -> GID: the subtable is keyed by Mac Roman code,
+            // which equals the content-stream code only under an unmodified /MacRomanEncoding.
+            // A symbolic font — or a code the encoding gives no name — uses the code directly.
+            var glyphName = !_isSymbolic && _encoding is not null && code >= 0 && code < _encoding.Length
+                ? _encoding[code].GlyphName
+                : null;
+            if (string.IsNullOrEmpty(glyphName) || glyphName == ".notdef")
+            {
+                return _sfntMacCmap.TryGetGlyphId(code, out var macRawGid) && TryOutlineByGid(macRawGid, out outline);
+            }
+
+            return SimpleFontEncodings.TryGlyphNameToMacRomanCode(glyphName, out var macCode)
+                && _sfntMacCmap.TryGetGlyphId(macCode, out var macGid)
+                && TryOutlineByGid(macGid, out outline);
         }
 
         return false;

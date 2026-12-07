@@ -7,6 +7,25 @@ only by diffing output. Entries land in the same change as the behavior they des
 
 ## [Unreleased]
 
+### Fixed
+
+- **`Rasterize` drew no text for fonts written by macOS Preview/Quartz (#98).** Those subset
+  TrueType fonts carry a single `cmap` subtable — Macintosh Roman `(1,0)` in format 6 (or 0) —
+  which was not read, so every glyph was dropped with no diagnostic: filled-in form text,
+  annotations and checkmarks rendered blank. The subtable is now read as ISO 32000-1 §9.6.6.4
+  prescribes: a nonsymbolic font goes character code → glyph name → Mac OS Roman code, a
+  symbolic font uses the code directly. Pages using these fonts now paint text where they
+  painted none.
+- An embedded simple TrueType/OpenType font whose `cmap` has no readable subtable at all now
+  renders through a bundled substitute face and records the new `PLUME7754` (`Warning`), plus
+  the usual `PLUME7510`, instead of painting nothing silently.
+
+### Changed
+
+- `cmap` formats 0 and 6 are accepted as a Unicode map when the subtable is on a non-Macintosh
+  platform. A font whose only subtable is Macintosh Roman is still refused for embedding
+  (`PLUME8008`); the message now says "no subtable usable as a Unicode map".
+
 ## [1.0.0-preview.10] — 2026-11-13
 
 This release adds pages to an opened document: `doc.Pages.Add`/`Insert` copy a page from another

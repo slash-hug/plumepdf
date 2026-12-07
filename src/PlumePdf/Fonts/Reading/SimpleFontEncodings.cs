@@ -62,6 +62,18 @@ internal static class SimpleFontEncodings
     // table than the font's own still resolves correctly.
     private static readonly Dictionary<string, int> GlyphNameToUnicode = BuildGlyphNameIndex();
 
+    // Glyph name -> Mac OS Roman code, the reverse of MacRomanEncoding (the lowest code wins for
+    // a name the table lists twice, e.g. "space" at 32 and 202).
+    private static readonly Dictionary<string, int> GlyphNameToMacRomanCode = BuildMacRomanCodeIndex();
+
+    /// <summary>
+    /// Resolves a PDF glyph name to its Mac OS Roman character code — the key of a TrueType
+    /// font's Macintosh Roman (1,0) <c>cmap</c> subtable (ISO 32000-1 §9.6.6.4).
+    /// <see langword="false"/> when Mac OS Roman has no such glyph.
+    /// </summary>
+    public static bool TryGlyphNameToMacRomanCode(string glyphName, out int code) =>
+        GlyphNameToMacRomanCode.TryGetValue(glyphName, out code);
+
     /// <summary>
     /// Resolves a PDF glyph name (as it appears in <c>/Differences</c>, or as a base encoding's
     /// own table entry) to a Unicode codepoint: first via the combined table above, then via
@@ -100,6 +112,21 @@ internal static class SimpleFontEncodings
 
     private static bool TryParseHex(ReadOnlySpan<char> text, out int value) =>
         int.TryParse(text, NumberStyles.AllowHexSpecifier, CultureInfo.InvariantCulture, out value);
+
+    private static Dictionary<string, int> BuildMacRomanCodeIndex()
+    {
+        var map = new Dictionary<string, int>(256, StringComparer.Ordinal);
+        for (var code = 0; code < MacRomanEncoding.Length; code++)
+        {
+            var glyphName = MacRomanEncoding[code].GlyphName;
+            if (!string.IsNullOrEmpty(glyphName) && glyphName != ".notdef")
+            {
+                map.TryAdd(glyphName, code);
+            }
+        }
+
+        return map;
+    }
 
     private static Dictionary<string, int> BuildGlyphNameIndex()
     {

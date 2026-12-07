@@ -129,7 +129,12 @@ internal sealed class RenderFontFactory
                             return new RenderFont(metrics, upem, _limits, sfnt: sfnt, isCid: true, cidToGid: ReadCidToGidMap(descendant));
                         }
 
-                        return new RenderFont(metrics, upem, _limits, sfnt: sfnt, sfntCmap: TryReadSfntCmap(sfnt), encoding: EncodingResolver.Resolve(fontDict, _objects, _options, _diagnostics), isSymbolic: symbolic);
+                        if (!TryReadSfntCmaps(sfnt, out var sfntCmap, out var sfntMacCmap))
+                        {
+                            return BuildWithoutUsableCmap(fontDict, subtype, metrics, baseFontName, bold, italic, serif, fixedPitch, hadEmbeddedProgram);
+                        }
+
+                        return new RenderFont(metrics, upem, _limits, sfnt: sfnt, sfntCmap: sfntCmap, sfntMacCmap: sfntMacCmap, encoding: EncodingResolver.Resolve(fontDict, _objects, _options, _diagnostics), isSymbolic: symbolic);
                     }
 
                 case EmbeddedKind.OpenType:
@@ -141,7 +146,12 @@ internal sealed class RenderFontFactory
                             return new RenderFont(metrics, upem, _limits, sfnt: sfnt, isCid: true, cidToGid: ReadCidToGidMap(descendant));
                         }
 
-                        return new RenderFont(metrics, upem, _limits, sfnt: sfnt, sfntCmap: TryReadSfntCmap(sfnt), encoding: EncodingResolver.Resolve(fontDict, _objects, _options, _diagnostics), isSymbolic: symbolic);
+                        if (!TryReadSfntCmaps(sfnt, out var sfntCmap, out var sfntMacCmap))
+                        {
+                            return BuildWithoutUsableCmap(fontDict, subtype, metrics, baseFontName, bold, italic, serif, fixedPitch, hadEmbeddedProgram);
+                        }
+
+                        return new RenderFont(metrics, upem, _limits, sfnt: sfnt, sfntCmap: sfntCmap, sfntMacCmap: sfntMacCmap, encoding: EncodingResolver.Resolve(fontDict, _objects, _options, _diagnostics), isSymbolic: symbolic);
                     }
 
                 case EmbeddedKind.CffCid:
@@ -429,16 +439,47 @@ internal sealed class RenderFontFactory
     private static double ReadSfntUnitsPerEm(SfntFont sfnt) =>
         sfnt.TryGetTable("head", out var head) ? HeadTable.Parse(head).UnitsPerEm : 1000.0;
 
-    private static CmapTable? TryReadSfntCmap(SfntFont sfnt)
+    // Reads the two code->GID maps a simple (non-CID) embedded sfnt can be addressed through:
+    // the Unicode/symbol subtable CmapTable.Parse selects, and the Macintosh Roman (1,0)
+    // subtable (§9.6.6.4). False when the program offers neither — no code can reach a glyph.
+    private static bool TryReadSfntCmaps(SfntFont sfnt, out CmapTable? cmap, out CmapTable? macCmap)
     {
+        cmap = null;
+        macCmap = null;
+        if (!sfnt.TryGetTable("cmap", out var table))
+        {
+            return false;
+        }
+
         try
         {
-            return sfnt.TryGetTable("cmap", out var cmap) ? CmapTable.Parse(cmap) : null;
+            cmap = CmapTable.Parse(table);
         }
         catch (PlumePdfException)
         {
-            return null;
+            // No Unicode-keyed subtable (PLUME8008) or a malformed one (PLUME8011) — the Mac
+            // Roman subtable below may still serve.
         }
+
+        if (CmapTable.TryParseMacRoman(table, out var mac))
+        {
+            macCmap = mac;
+        }
+
+        return cmap is not null || macCmap is not null;
+    }
+
+    // An embedded simple TrueType/OpenType program whose 'cmap' offers no subtable PlumePDF can
+    // read maps no character code to any glyph. Says so (PLUME7754) and renders through a
+    // bundled substitute — the same outcome as a program that fails to parse — instead of
+    // painting nothing with no diagnostic.
+    private RenderFont BuildWithoutUsableCmap(PdfDictionary fontDict, string subtype, ExtractionFont metrics, string baseFontName, bool bold, bool italic, bool serif, bool fixedPitch, bool hadEmbeddedProgram)
+    {
+        _diagnostics?.Add(new PdfDiagnostic(
+            "PLUME7754",
+            DiagnosticSeverity.Warning,
+            $"Font '{baseFontName}' has an embedded TrueType/OpenType program whose 'cmap' table has no usable subtable (formats 0, 4, 6 and 12 are read), so no character code maps to a glyph; falling back to a bundled substitute face."));
+        return BuildNonEmbedded(fontDict, subtype, metrics, baseFontName, isCid: false, bold, italic, serif, fixedPitch, hadEmbeddedProgram);
     }
 
     private (bool Bold, bool Italic, bool Serif, bool FixedPitch, bool Symbolic) ReadDescriptorStyle(PdfDictionary? descriptor)
