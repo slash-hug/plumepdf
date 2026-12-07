@@ -1,0 +1,3 @@
+﻿annotation text painted: True
+PLUME7732 count: 1
+skipped subtype: Squiggly

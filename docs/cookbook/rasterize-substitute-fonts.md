@@ -23,7 +23,7 @@ surface automatically — no caller action needed:
 // regardless of which fonts the page's text uses.
 var image = Pdf.Rasterize("samples/classic-xref.pdf");
 ```
-<sup><a href='/tests/PlumePdf.CookbookTests/CookbookTests.Phase8.cs#L118-L126' title='Snippet source file'>snippet source</a> | <a href='#snippet-rasterize-substitute-fonts' title='Start of snippet'>anchor</a></sup>
+<sup><a href='/tests/PlumePdf.CookbookTests/CookbookTests.Phase8.cs#L174-L182' title='Snippet source file'>snippet source</a> | <a href='#snippet-rasterize-substitute-fonts' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
 Expected output (from the backing test `CookbookTests.RasterizeSubstituteFonts`):
@@ -65,7 +65,7 @@ var substitutedFaces = image.Diagnostics
     .Distinct()
     .OrderBy(f => f, StringComparer.Ordinal);
 ```
-<sup><a href='/tests/PlumePdf.CookbookTests/CookbookTests.Phase8.cs#L138-L154' title='Snippet source file'>snippet source</a> | <a href='#snippet-rasterize-symbol-fonts' title='Start of snippet'>anchor</a></sup>
+<sup><a href='/tests/PlumePdf.CookbookTests/CookbookTests.Phase8.cs#L194-L210' title='Snippet source file'>snippet source</a> | <a href='#snippet-rasterize-symbol-fonts' title='Start of snippet'>anchor</a></sup>
 <!-- endSnippet -->
 
 `HasInk` above is a few lines of test-side pixel arithmetic (see the snippet source); the

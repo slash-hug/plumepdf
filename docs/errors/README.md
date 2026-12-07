@@ -256,7 +256,7 @@ This index is populated one page per code as codes are minted in `src/`, in the 
 | [PLUME6043](PLUME6043.md) | /DA font unresolvable for appearance generation |
 | [PLUME6044](PLUME6044.md) | fill value not encodable in the /DA font |
 | [PLUME6045](PLUME6045.md) | generated appearance exceeds the size cap |
-| [PLUME6046](PLUME6046.md) | multiline fill value truncated in the generated appearance (diagnostic) |
+| [PLUME6046](PLUME6046.md) | text truncated in a generated appearance: form field widget or FreeText annotation (diagnostic) |
 | [PLUME6047](PLUME6047.md) | signing target has no resolvable field/catalog to attach to |
 | [PLUME6048](PLUME6048.md) | no signer configured |
 | [PLUME6049](PLUME6049.md) | synchronous `Sign`/`Add` requires a network round trip |
@@ -351,7 +351,7 @@ This index is populated one page per code as codes are minted in `src/`, in the 
 | [PLUME7729](PLUME7729.md) | non-embedded Symbol/ZapfDingbats font has no bundled substitute (diagnostic) — **deprecated** (Symbol/ZapfDingbats now render with bundled Foxit faces) |
 | [PLUME7730](PLUME7730.md) | text rendering mode painted best-effort (diagnostic) |
 | [PLUME7731](PLUME7731.md) | annotation /AP stream malformed / exceeds decompression cap (recoverable per-annotation diagnostic) |
-| [PLUME7732](PLUME7732.md) | non-widget annotation lacks /AP; skipped (diagnostic) |
+| [PLUME7732](PLUME7732.md) | non-widget annotation has no usable /AP; skipped (diagnostic) |
 | [PLUME7733](PLUME7733.md) | optional-content layer suppressed page content (default-OFF OCG) (diagnostic) |
 | [PLUME7734](PLUME7734.md) | /OCProperties config malformed; best-effort visible (diagnostic) |
 | [PLUME7735](PLUME7735.md) | mesh shading vertex data exceeds cap |

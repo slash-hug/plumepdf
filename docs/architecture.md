@@ -311,6 +311,16 @@ result.
   pixel-identity check. Zero public API surface: the scratch registry is `internal`, invisible to
   callers, who simply see that `Rasterize` — unlike `Pdf.FillForm`/`FlattenForm` — never dirties
   the document it reads from.
+- **Non-widget annotation appearances use a second injected delegate.** The rasterizer paints
+  appearance streams only, but a `FreeText` annotation with no `/AP` needs text layout and font
+  encoding, which live in `Documents` — above `Raster`. `AnnotationReader` therefore offers every
+  non-widget annotation with no usable `/AP` to an injected
+  `AnnotationAppearanceSynthesizer.Resolver` (beside the widget one), which builds a form XObject
+  stream in memory and answers `null` for any subtype it does not build; `PLUME7732` is recorded
+  by the reader when none results. The stream is painted against the document's own registry
+  while anything the resolver allocated lives in the scratch registry, so everything the
+  synthesized stream references (fonts above all) must be inline or resolvable through the
+  document's own registry. The same read-only and concurrency guarantees apply.
 
 ## NativeAOT & trimming
 

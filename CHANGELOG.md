@@ -7,6 +7,28 @@ only by diffing output. Entries land in the same change as the behavior they des
 
 ## [Unreleased]
 
+### Added
+
+- **`Rasterize` paints `FreeText` annotations that carry no `/AP`.** With
+  `RenderAnnotations = true`, such an annotation gets an appearance built in memory from its
+  `/Contents`, `/DA`, `/DR`, `/C`, `/Q`, `/BS` and `/Rect`; the opened document is not changed.
+  Text that does not fit records the new `FreeText` case of `PLUME6046` (`Warning`).
+
+### Changed
+
+- Pages with a `FreeText` annotation and no `/AP` now paint it under `RenderAnnotations`, where
+  they previously painted nothing, so their output differs. The `PLUME7732` message text changed
+  (it now says no appearance is synthesized for the subtype, or why one could not be), and a page
+  can now carry a `PLUME6046` warning from annotations as well as widgets.
+- Declared differences from some viewers: the text wraps to the rectangle and honours line
+  breaks; `/DA` font names `TiRo` and `Cour` select the serif and monospace faces; the border is
+  always drawn in the text colour unless `/BS /W` is `0`, and `/Border` is ignored; text outside
+  WinAnsi (CJK, Cyrillic, emoji) is skipped with `PLUME7732` and is not yet synthesized. Other
+  verbs (`FlattenForm`, `Stamp`, `Save`) do not synthesize `FreeText`, so it paints in
+  `Rasterize` only.
+- Text-pattern redaction does not match annotation `/Contents`, so annotation text that was
+  invisible in `Rasterize` output is now visible there.
+
 ### Fixed
 
 - **`Rasterize` drew no text for fonts written by macOS Preview/Quartz (#98).** Those subset
