@@ -102,6 +102,12 @@ A non-embedded (or embedded-but-unparseable) Standard-14 `Symbol`/`SymbolMT`/`Za
 bypasses that table entirely and selects the matching Foxit face instead — its declared
 `/Encoding` is ignored in favor of the face's own built-in encoding, exactly as PDFium does.
 
+An embedded TrueType font is substituted too when its `cmap` table has no subtable PlumePDF can
+read (formats 0, 4, 6 and 12 are): no character code can reach a glyph in such a program, so it
+is set aside with a `PLUME7754` warning alongside the usual `PLUME7510`. The subset fonts macOS
+Preview/Quartz writes — a single Macintosh Roman `(1,0)` subtable — are read and render with
+their own glyphs, with no substitution.
+
 A non-embedded font whose `/BaseFont` name matches a known CJK (Chinese/Japanese/Korean)
 marker has no substitute — the Liberation set covers Latin/Cyrillic/Greek scripts only. That
 gap is recorded as a `PLUME7511` diagnostic (a substituted Latin-script font records

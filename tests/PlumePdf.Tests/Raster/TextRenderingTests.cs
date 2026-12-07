@@ -1,4 +1,5 @@
 using System.Collections.Generic;
+using System.Linq;
 using System.Text;
 using PlumePdf.Fonts;
 using PlumePdf.Fonts.Substitute;
@@ -965,5 +966,141 @@ public class TextRenderingTests
 
         AssertLooksLikeCapitalH(frame);
         Assert.DoesNotContain(diagnostics, d => d.Code == "PLUME7510");
+    }
+
+    // =========================================================================================
+    // Embedded TrueType whose cmap holds only a Macintosh Roman (1,0) subtable in format 6 or 0
+    // — what Quartz/Preview writes for every subset font (issue #98). The font is the bundled
+    // Liberation Sans with its cmap replaced, so the one mapped code must reach the real 'H'.
+    // =========================================================================================
+
+    [Theory]
+    [InlineData(6, "MacRomanEncoding", 0x8E)] // eacute: code == Mac Roman code, but != U+00E9.
+    [InlineData(0, "MacRomanEncoding", 0x8E)]
+    [InlineData(6, "WinAnsiEncoding", 0xE9)]  // eacute at a different code: only name -> Mac Roman code reaches it.
+    [InlineData(0, "WinAnsiEncoding", 0xE9)]
+    public void MacRomanOnlyCmap_NonsymbolicFont_ResolvesThroughGlyphNameToMacRomanCode(int format, string encoding, int code)
+    {
+        var fontDict = MacRomanOnlyTrueTypeFont(format, macCode: 0x8E, flags: 32, out var objects);
+        fontDict.Set(PdfName.Get("Encoding"), PdfName.Get(encoding));
+
+        var diagnostics = new DiagnosticCollection();
+        var frame = RasterizeSingleCode(fontDict, code, diagnostics, objects);
+
+        AssertLooksLikeCapitalH(frame);
+        Assert.DoesNotContain(diagnostics, d => d.Code is "PLUME7510" or "PLUME7754");
+    }
+
+    [Theory]
+    [InlineData(6)]
+    [InlineData(0)]
+    public void MacRomanOnlyCmap_SymbolicFont_ResolvesByRawCode(int format)
+    {
+        // /Flags 4, no /Encoding: the content-stream byte is the (1,0) subtable key directly.
+        var fontDict = MacRomanOnlyTrueTypeFont(format, macCode: 0x21, flags: 4, out var objects);
+
+        var diagnostics = new DiagnosticCollection();
+        var frame = RasterizeSingleCode(fontDict, 0x21, diagnostics, objects);
+
+        AssertLooksLikeCapitalH(frame);
+        Assert.DoesNotContain(diagnostics, d => d.Code is "PLUME7510" or "PLUME7754");
+    }
+
+    [Fact]
+    public void EmbeddedTrueTypeWithNoUsableCmap_SubstitutesAndSaysSo()
+    {
+        // A (1,0) subtable in a format nothing reads (2): no code can reach a glyph. Formerly a
+        // silently blank run; now PLUME7754 plus the substitute face.
+        var unreadable = new byte[] { 0, 2, 0, 6, 0, 0 };
+        var fontDict = EmbeddedTrueTypeFontWithCmap(PlumePdf.Tests.Fonts.CmapTests.WrapCmapTable(unreadable, platformId: 1, encodingId: 0), flags: 32, out var objects);
+        fontDict.Set(PdfName.Get("Encoding"), PdfName.Get("WinAnsiEncoding"));
+
+        var diagnostics = new DiagnosticCollection();
+        var frame = RasterizeSingleCode(fontDict, 'H', diagnostics, objects);
+
+        AssertLooksLikeCapitalH(frame);
+        Assert.Contains(diagnostics, d => d.Code == "PLUME7754" && d.Severity == DiagnosticSeverity.Warning);
+        Assert.Contains(diagnostics, d => d.Code == "PLUME7510");
+    }
+
+    private static PdfDictionary MacRomanOnlyTrueTypeFont(int format, int macCode, int flags, out ObjectRegistry objects)
+    {
+        Assert.True(SubstituteFontStore.TryGetFont("LiberationSans-Regular", FontReadLimits.Default, out var lib));
+        Assert.True(lib.TryGetGlyphId('H', out var hGid));
+        var cmap = PlumePdf.Tests.Fonts.CmapTests.WrapCmapTable(PlumePdf.Tests.Fonts.CmapTests.BuildByteSubtable(format, macCode, (ushort)hGid), platformId: 1, encodingId: 0);
+        return EmbeddedTrueTypeFontWithCmap(cmap, flags, out objects);
+    }
+
+    private static PdfDictionary EmbeddedTrueTypeFontWithCmap(byte[] cmap, int flags, out ObjectRegistry objects)
+    {
+        Assert.True(SubstituteFontBlobs.TryGetBlob("LiberationSans-Regular", out var blob));
+        var fontFile = new PdfStream(new PdfDictionary(), ReplaceSfntTable(blob.ToArray(), "cmap", cmap));
+
+        var descriptor = new PdfDictionary();
+        descriptor.Set(PdfName.Get("Type"), PdfName.Get("FontDescriptor"));
+        descriptor.Set(PdfName.Get("FontName"), PdfName.Get("AAAAAB+Helvetica"));
+        descriptor.Set(PdfName.Get("Flags"), PdfNumber.Get(flags));
+        descriptor.Set(PdfName.Get("FontFile2"), new PdfReference(new IndirectReference(1, 0)));
+
+        var fontDict = new PdfDictionary();
+        fontDict.Set(PdfName.Get("Type"), PdfName.Get("Font"));
+        fontDict.Set(PdfName.Get("Subtype"), PdfName.Get("TrueType"));
+        fontDict.Set(PdfName.Get("BaseFont"), PdfName.Get("AAAAAB+Helvetica"));
+        fontDict.Set(PdfName.Get("FontDescriptor"), new PdfReference(new IndirectReference(2, 0)));
+
+        var objectsDict = new Dictionary<int, PdfObject> { [1] = fontFile, [2] = descriptor, [3] = fontDict };
+        objects = new ObjectRegistry(new InMemoryObjectSource(new PdfDictionary(), objectsDict), nextObjectNumber: 4);
+        return fontDict;
+    }
+
+    private static RasterImageFrame RasterizeSingleCode(PdfDictionary fontDict, int code, DiagnosticCollection diagnostics, ObjectRegistry objects)
+    {
+        var resources = new PdfDictionary();
+        var fontResources = new PdfDictionary();
+        fontResources.Set(PdfName.Get("F1"), new PdfReference(new IndirectReference(3, 0)));
+        resources.Set(PdfName.Get("Font"), fontResources);
+        _ = fontDict;
+
+        return Rasterizer.Rasterize(
+            Bytes($"BT /F1 48 Tf 20 30 Td <{code:X2}> Tj ET"),
+            resources,
+            mediaBoxWidth: 100,
+            mediaBoxHeight: 100,
+            pixelWidth: 100,
+            pixelHeight: 100,
+            PdfOptions.Default, RasterPaintContext.Default,
+            diagnostics,
+            objects);
+    }
+
+    // Rebuilds an sfnt with one table's bytes replaced (checksums are not validated by the reader).
+    private static byte[] ReplaceSfntTable(byte[] font, string tag, byte[] replacement)
+    {
+        var numTables = (font[4] << 8) | font[5];
+        var tables = new List<(byte[] Tag, byte[] Bytes)>();
+        for (var i = 0; i < numTables; i++)
+        {
+            var record = 12 + (i * 16);
+            var offset = (int)System.Buffers.Binary.BinaryPrimitives.ReadUInt32BigEndian(font.AsSpan(record + 8, 4));
+            var length = (int)System.Buffers.Binary.BinaryPrimitives.ReadUInt32BigEndian(font.AsSpan(record + 12, 4));
+            var thisTag = font.AsSpan(record, 4).ToArray();
+            tables.Add((thisTag, Encoding.ASCII.GetString(thisTag) == tag ? replacement : font.AsSpan(offset, length).ToArray()));
+        }
+
+        var dataStart = 12 + (numTables * 16);
+        var result = new byte[dataStart + tables.Sum(t => (t.Bytes.Length + 3) & ~3)];
+        font.AsSpan(0, 12).CopyTo(result);
+        var position = dataStart;
+        for (var i = 0; i < tables.Count; i++)
+        {
+            var record = 12 + (i * 16);
+            tables[i].Tag.CopyTo(result.AsSpan(record));
+            System.Buffers.Binary.BinaryPrimitives.WriteUInt32BigEndian(result.AsSpan(record + 8, 4), (uint)position);
+            System.Buffers.Binary.BinaryPrimitives.WriteUInt32BigEndian(result.AsSpan(record + 12, 4), (uint)tables[i].Bytes.Length);
+            tables[i].Bytes.CopyTo(result.AsSpan(position));
+            position += (tables[i].Bytes.Length + 3) & ~3;
+        }
+
+        return result;
     }
 }

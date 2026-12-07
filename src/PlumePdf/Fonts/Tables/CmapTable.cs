@@ -3,12 +3,20 @@ namespace PlumePdf.Fonts.Tables;
 /// <summary>
 /// The <c>cmap</c> table (OpenType spec §5.2.1) — the Unicode-codepoint-to-glyph-ID map.
 /// Parses subtable formats 4 (segmented BMP coverage, the near-universal baseline) and 12
-/// (segmented coverage over the full Unicode range, for supplementary-plane codepoints).
-/// Picks the best available subtable at parse time: platform 3 (Windows) encoding 10
+/// (segmented coverage over the full Unicode range, for supplementary-plane codepoints), plus
+/// the byte-oriented formats 0 (256-entry array) and 6 (trimmed array).
+/// <see cref="Parse"/> picks the best available subtable: platform 3 (Windows) encoding 10
 /// (UCS-4, format 12) first, then platform 3 encoding 1 (BMP, format 4), then platform 0
 /// (Unicode) encodings in the same format preference, else the first subtable the font
 /// actually offers.
 /// </summary>
+/// <remarks>
+/// A Macintosh-platform subtable in format 0 or 6 is keyed by Mac OS Roman character code, not
+/// Unicode, so <see cref="Parse"/> never selects one — its result is used as a Unicode map by
+/// the creation path, where a Mac Roman code read as a codepoint is wrong above 0x7F. The render
+/// path reads that subtable separately through <see cref="TryParseMacRoman"/> (ISO 32000-1
+/// §9.6.6.4); it is the only subtable Quartz-produced subset fonts carry.
+/// </remarks>
 internal sealed class CmapTable
 {
     /// <summary>
@@ -24,6 +32,8 @@ internal sealed class CmapTable
     /// </summary>
     private const long MaxTotalMappedEntries = 1_000_000;
 
+    private const int MacintoshPlatform = 1;
+
     private readonly Dictionary<int, ushort> _map;
 
     private CmapTable(Dictionary<int, ushort> map) => _map = map;
@@ -33,7 +43,8 @@ internal sealed class CmapTable
 
     /// <summary>
     /// Parses a font's <c>cmap</c> table, selecting and decoding the best available subtable.
-    /// Throws <c>PLUME8008</c> if no subtable in a supported format (4 or 12) is present, or
+    /// Throws <c>PLUME8008</c> if no subtable usable as a Unicode map is present (formats 4 and
+    /// 12 on any platform; formats 0 and 6 on a non-Macintosh platform), or
     /// <c>PLUME8011</c> if the selected subtable's internal structure is inconsistent
     /// (segment/group counts that don't fit the table's declared length).
     /// </summary>
@@ -73,16 +84,65 @@ internal sealed class CmapTable
 
         foreach (var candidate in candidates.OrderByDescending(Rank))
         {
-            if (TryParseSubtable(span, candidate.Offset, out var map))
+            if (TryParseSubtable(span, candidate.Offset, allowByteFormats: candidate.PlatformId != MacintoshPlatform, out var map))
             {
                 return new CmapTable(map);
             }
         }
 
-        throw new PlumePdfException("PLUME8008", "Font's 'cmap' table has no usable format 4 or format 12 subtable.");
+        throw new PlumePdfException("PLUME8008", "Font's 'cmap' table has no subtable usable as a Unicode map (format 4 or 12, or a non-Macintosh format 0 or 6).");
     }
 
-    private static bool TryParseSubtable(ReadOnlySpan<byte> span, int offset, out Dictionary<int, ushort> map)
+    /// <summary>
+    /// Reads the font's Macintosh Roman subtable (platform 1, encoding 0) as a map keyed by Mac
+    /// OS Roman character code — the lookup ISO 32000-1 §9.6.6.4 prescribes for a simple TrueType
+    /// font with no usable Windows subtable. Returns <see langword="false"/> when the table has
+    /// no such subtable or it is in an unsupported format or malformed; never throws.
+    /// </summary>
+    public static bool TryParseMacRoman(ReadOnlyMemory<byte> table, out CmapTable macRoman)
+    {
+        macRoman = null!;
+        var span = table.Span;
+        if (!SfntPrimitives.TryReadUInt16(span, 2, out var numTables))
+        {
+            return false;
+        }
+
+        for (var i = 0; i < numTables; i++)
+        {
+            var recordOffset = 4 + (i * 8);
+            if (!SfntPrimitives.TryReadUInt16(span, recordOffset, out var platformId)
+                || !SfntPrimitives.TryReadUInt16(span, recordOffset + 2, out var encodingId)
+                || !SfntPrimitives.TryReadUInt32(span, recordOffset + 4, out var offset))
+            {
+                return false;
+            }
+
+            if (platformId != MacintoshPlatform || encodingId != 0 || offset >= span.Length)
+            {
+                continue;
+            }
+
+            try
+            {
+                if (TryParseSubtable(span, (int)offset, allowByteFormats: true, out var map))
+                {
+                    macRoman = new CmapTable(map);
+                    return true;
+                }
+            }
+            catch (PlumePdfException)
+            {
+                // A malformed format 4/12 subtable (PLUME8011): no usable Mac Roman map.
+            }
+
+            return false;
+        }
+
+        return false;
+    }
+
+    private static bool TryParseSubtable(ReadOnlySpan<byte> span, int offset, bool allowByteFormats, out Dictionary<int, ushort> map)
     {
         map = [];
         if (!SfntPrimitives.TryReadUInt16(span, offset, out var format))
@@ -92,10 +152,60 @@ internal sealed class CmapTable
 
         return format switch
         {
+            0 when allowByteFormats => TryParseFormat0(span, offset, map),
             4 => TryParseFormat4(span, offset, map),
+            6 when allowByteFormats => TryParseFormat6(span, offset, map),
             12 => TryParseFormat12(span, offset, map),
             _ => false,
         };
+    }
+
+    // Format 0: a fixed 256-entry byte array of glyph IDs after the 6-byte header.
+    private static bool TryParseFormat0(ReadOnlySpan<byte> span, int offset, Dictionary<int, ushort> map)
+    {
+        const int GlyphIdArrayOffset = 6;
+        if ((long)offset + GlyphIdArrayOffset + 256 > span.Length)
+        {
+            return false;
+        }
+
+        for (var code = 0; code < 256; code++)
+        {
+            var glyphId = span[offset + GlyphIdArrayOffset + code];
+            if (glyphId != 0)
+            {
+                map[code] = glyphId;
+            }
+        }
+
+        return true;
+    }
+
+    // Format 6: firstCode, entryCount, then entryCount 16-bit glyph IDs for the contiguous code
+    // range starting at firstCode. Both counts are 16-bit, so the expansion is bounded at 65536
+    // entries; entries the table's bytes do not actually back are dropped rather than trusted.
+    private static bool TryParseFormat6(ReadOnlySpan<byte> span, int offset, Dictionary<int, ushort> map)
+    {
+        if (!SfntPrimitives.TryReadUInt16(span, offset + 6, out var firstCode)
+            || !SfntPrimitives.TryReadUInt16(span, offset + 8, out var entryCount))
+        {
+            return false;
+        }
+
+        for (var i = 0; i < entryCount; i++)
+        {
+            if (!SfntPrimitives.TryReadUInt16(span, offset + 10 + (i * 2), out var glyphId))
+            {
+                break;
+            }
+
+            if (glyphId != 0)
+            {
+                map[firstCode + i] = glyphId;
+            }
+        }
+
+        return true;
     }
 
     private static bool TryParseFormat4(ReadOnlySpan<byte> span, int offset, Dictionary<int, ushort> map)

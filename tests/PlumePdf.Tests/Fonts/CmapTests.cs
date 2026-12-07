@@ -160,7 +160,7 @@ public class CmapTests
         return WrapCmapTable(subtable, platformId: 3, encodingId: 10);
     }
 
-    private static byte[] WrapCmapTable(byte[] subtable, ushort platformId, ushort encodingId)
+    internal static byte[] WrapCmapTable(byte[] subtable, ushort platformId, ushort encodingId)
     {
         var table = new byte[12 + subtable.Length];
         BinaryPrimitives.WriteUInt16BigEndian(table.AsSpan(0, 2), 0);
@@ -170,5 +170,106 @@ public class CmapTests
         BinaryPrimitives.WriteUInt32BigEndian(table.AsSpan(8, 4), 12);
         subtable.CopyTo(table, 12);
         return table;
+    }
+
+    // ---- Byte-oriented formats 0 and 6, and the Macintosh Roman (1,0) subtable (issue #98) ----
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(6)]
+    public void MacRoman_ByteFormats_MapCodeToGlyph(int format)
+    {
+        var table = WrapCmapTable(BuildByteSubtable(format, firstCode: 0x8E, 7, 9), platformId: 1, encodingId: 0);
+
+        Assert.True(CmapTable.TryParseMacRoman(table, out var mac));
+        Assert.True(mac.TryGetGlyphId(0x8E, out var first));
+        Assert.Equal(7, first);
+        Assert.True(mac.TryGetGlyphId(0x8F, out var second));
+        Assert.Equal(9, second);
+        Assert.False(mac.TryGetGlyphId(0x90, out _));
+        Assert.False(mac.TryGetGlyphId(0x8D, out _));
+    }
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(6)]
+    public void Parse_MacRomanOnlyByteSubtable_StillRefuses8008(int format)
+    {
+        // Parse's result is a UNICODE map (the creation path embeds fonts through it); a Mac
+        // Roman subtable read as Unicode is wrong above 0x7F, so it must never be selected.
+        var table = WrapCmapTable(BuildByteSubtable(format, firstCode: 0x41, 5), platformId: 1, encodingId: 0);
+
+        var ex = Assert.Throws<PlumePdfException>(() => CmapTable.Parse(table));
+        Assert.Equal("PLUME8008", ex.Code);
+    }
+
+    [Fact]
+    public void Parse_WindowsUnicodeFormat6Subtable_IsAUnicodeMap()
+    {
+        var table = WrapCmapTable(BuildByteSubtable(6, firstCode: 'A', 5, 6), platformId: 3, encodingId: 1);
+
+        var cmap = CmapTable.Parse(table);
+
+        Assert.True(cmap.TryGetGlyphId('B', out var glyphId));
+        Assert.Equal(6, glyphId);
+    }
+
+    [Fact]
+    public void MacRoman_AbsentSubtable_ReturnsFalse()
+    {
+        var table = BuildCmapTableWithFormat4Subtable(codepoint: 'A', glyphId: 5); // (3,1) only.
+
+        Assert.False(CmapTable.TryParseMacRoman(table, out _));
+    }
+
+    [Fact]
+    public void MacRoman_Format6EntryCountPastTableEnd_KeepsOnlyBackedEntries()
+    {
+        var subtable = BuildByteSubtable(6, firstCode: 0x41, 5, 6);
+        BinaryPrimitives.WriteUInt16BigEndian(subtable.AsSpan(8, 2), 0xFFFF); // entryCount lies.
+        var table = WrapCmapTable(subtable, platformId: 1, encodingId: 0);
+
+        Assert.True(CmapTable.TryParseMacRoman(table, out var mac));
+        Assert.True(mac.TryGetGlyphId(0x42, out var glyphId));
+        Assert.Equal(6, glyphId);
+        Assert.False(mac.TryGetGlyphId(0x43, out _));
+    }
+
+    [Fact]
+    public void MacRoman_TruncatedFormat0_ReturnsFalse()
+    {
+        var subtable = BuildByteSubtable(0, firstCode: 0x41, 5).AsSpan(0, 100).ToArray();
+        var table = WrapCmapTable(subtable, platformId: 1, encodingId: 0);
+
+        Assert.False(CmapTable.TryParseMacRoman(table, out _));
+    }
+
+    /// <summary>Builds a format 0 (256-byte array) or format 6 (trimmed array) subtable mapping consecutive codes from <paramref name="firstCode"/> to <paramref name="glyphIds"/>.</summary>
+    internal static byte[] BuildByteSubtable(int format, int firstCode, params ushort[] glyphIds)
+    {
+        if (format == 0)
+        {
+            var f0 = new byte[6 + 256];
+            BinaryPrimitives.WriteUInt16BigEndian(f0.AsSpan(0, 2), 0);
+            BinaryPrimitives.WriteUInt16BigEndian(f0.AsSpan(2, 2), (ushort)f0.Length);
+            for (var i = 0; i < glyphIds.Length; i++)
+            {
+                f0[6 + firstCode + i] = checked((byte)glyphIds[i]);
+            }
+
+            return f0;
+        }
+
+        var f6 = new byte[10 + (glyphIds.Length * 2)];
+        BinaryPrimitives.WriteUInt16BigEndian(f6.AsSpan(0, 2), 6);
+        BinaryPrimitives.WriteUInt16BigEndian(f6.AsSpan(2, 2), (ushort)f6.Length);
+        BinaryPrimitives.WriteUInt16BigEndian(f6.AsSpan(6, 2), (ushort)firstCode);
+        BinaryPrimitives.WriteUInt16BigEndian(f6.AsSpan(8, 2), (ushort)glyphIds.Length);
+        for (var i = 0; i < glyphIds.Length; i++)
+        {
+            BinaryPrimitives.WriteUInt16BigEndian(f6.AsSpan(10 + (i * 2), 2), glyphIds[i]);
+        }
+
+        return f6;
     }
 }
