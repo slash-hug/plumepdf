@@ -654,6 +654,47 @@ def build_symbol_fonts() -> bytes:
     return classic_xref_and_trailer(buf, offsets, 12, trailer)
 
 
+def build_freetext(contents: bytes, extra: list[tuple[str, bytes]]) -> bytes:
+    """One-page FreeText fixture with NO /AP, for the viewer-synthesized-appearance oracle legs.
+    The 200 x 100 pt page carries a single /FreeText annotation at [10 10 190 90] (180 x 80 pt,
+    roughly two thirds of the page) and no other content, so every ink pixel the render shows
+    belongs to the annotation. `extra` supplies the entries each leg exercises (/DA, /Q, /C,
+    /BS). Only Helvetica-family /DA names are used; the single-line `contents` is short enough to
+    fit the box with room to spare at every size the legs use, so no leg depends on wrapping."""
+    annot = [
+        ("Type", name("Annot")),
+        ("Subtype", name("FreeText")),
+        ("Rect", arr([num(10), num(10), num(190), num(90)])),
+        ("Contents", string_literal(contents)),
+        ("F", num(4)),
+        ("P", ref(3)),
+    ] + extra
+    objs = {
+        1: indirect_obj(1, 0, pdf_dict([("Type", name("Catalog")), ("Pages", ref(2))])),
+        2: indirect_obj(2, 0, pdf_dict([("Type", name("Pages")), ("Kids", arr([ref(3)])), ("Count", num(1))])),
+        3: indirect_obj(
+            3,
+            0,
+            pdf_dict(
+                [
+                    ("Type", name("Page")),
+                    ("Parent", ref(2)),
+                    ("MediaBox", arr([num(0), num(0), num(200), num(100)])),
+                    ("Annots", arr([ref(4)])),
+                ]
+            ),
+        ),
+        4: indirect_obj(4, 0, pdf_dict(annot)),
+    }
+    buf, offsets = layout(HEADER, [(n, objs[n]) for n in sorted(objs)])
+    trailer = [("Size", num(5)), ("Root", ref(1)), ("ID", arr([hex_string(DOC_ID), hex_string(DOC_ID)]))]
+    return classic_xref_and_trailer(buf, offsets, 5, trailer)
+
+
+def da(spec: bytes) -> tuple[str, bytes]:
+    return ("DA", string_literal(spec))
+
+
 def apply_png_up_predictor(data: bytes, columns: int) -> bytes:
     rows = [data[i : i + columns] for i in range(0, len(data), columns)]
     out = bytearray()
@@ -1074,6 +1115,13 @@ def main() -> None:
     write("broken-xref.pdf", build_broken_xref())
     write("truncated.pdf", build_truncated())
     write("symbol-fonts.pdf", build_symbol_fonts())
+    write("freetext-single.pdf", build_freetext(b"Hello FreeText", [da(b"/Helv 12 Tf 0 g")]))
+    write("freetext-q1.pdf", build_freetext(b"Centered text", [da(b"/Helv 12 Tf 0 g"), ("Q", num(1))]))
+    write("freetext-c.pdf", build_freetext(b"Yellow fill", [da(b"/Helv 12 Tf 0 g"), ("C", arr([num(1), num(1), num(0)]))]))
+    write("freetext-bs3.pdf", build_freetext(b"Thick border", [da(b"/Helv 12 Tf 0 g"), ("BS", pdf_dict([("W", num(3))]))]))
+    write("freetext-autosize.pdf", build_freetext(b"Hi", [da(b"/Helv 0 Tf 0 g")]))
+    write("freetext-da-color.pdf", build_freetext(b"Red text", [da(b"/Helv 12 Tf 1 0 0 rg")]))
+    write("freetext-noda.pdf", build_freetext(b"No DA at all", []))
 
     build_encrypted("RC4-40.pdf", revision=2, key_len=5, v=1, cf_name=None, aes=False)
     build_encrypted("RC4-128.pdf", revision=3, key_len=16, v=2, cf_name=None, aes=False)

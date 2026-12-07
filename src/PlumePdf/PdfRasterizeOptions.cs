@@ -154,9 +154,12 @@ public sealed record PdfRasterizeOptions
     /// mutated — see <c>docs/architecture.md</c>'s "Threading &amp; mutation" for the read-only
     /// guarantee this makes, proven mechanically by
     /// <c>tests/PlumePdf.Tests/Raster/RasterReadOnlyInvariantTests.cs</c>.
-    /// <c>Hidden</c>/<c>NoView</c>-flagged annotations are never painted; a non-widget annotation
-    /// with no <c>/AP</c> is skipped with an Info diagnostic (<c>PLUME7732</c>) rather than
-    /// approximated. Defaults to <see langword="false"/> (Phase 8's original no-op default, kept
+    /// <c>Hidden</c>/<c>NoView</c>-flagged annotations are never painted. A <c>FreeText</c>
+    /// annotation with no <c>/AP</c> gets an appearance built in memory from its <c>/Contents</c>,
+    /// <c>/DA</c> and <c>/Rect</c> (text outside WinAnsi is not synthesized yet; a
+    /// <c>PLUME6046</c> warning is recorded when the text does not fit); any other non-widget
+    /// annotation with no <c>/AP</c> is skipped with an Info diagnostic (<c>PLUME7732</c>).
+    /// Defaults to <see langword="false"/> (Phase 8's original no-op default, kept
     /// for backward compatibility — annotation rendering is opt-in).
     /// </summary>
     public bool RenderAnnotations { get; init; }

@@ -111,6 +111,62 @@ public partial class CookbookTests
     }
 
     [Fact]
+    public Task RasterizePage_FreeTextAnnotation()
+    {
+        var report = new StringBuilder();
+
+        // The page has a FreeText annotation and a Squiggly markup annotation, neither carrying an /AP.
+        using var document = PdfDocument.Open(BuildPageWithApLessAnnotations());
+
+        // begin-snippet: rasterize-page-freetext
+        // A FreeText annotation with no /AP is given one in memory from its /Contents, /DA and /Rect;
+        // the opened document is not changed. A subtype with no synthesized appearance (the Squiggly
+        // here) is skipped and reported as PLUME7732 on the result.
+        var options = PdfRasterizeOptions.Default with { RenderAnnotations = true };
+        var image = document.Pages[0].Rasterize(options);
+        var skipped = image.Diagnostics.Where(d => d.Code == "PLUME7732").ToList();
+        // end-snippet
+
+        var withoutAnnotations = document.Pages[0].Rasterize(PdfRasterizeOptions.Default);
+        report.AppendLine($"annotation text painted: {!image.Frames[0].EncodePng().AsSpan().SequenceEqual(withoutAnnotations.Frames[0].EncodePng())}");
+        report.AppendLine($"PLUME7732 count: {skipped.Count}");
+        report.AppendLine($"skipped subtype: {(skipped[0].Message.Contains("/Squiggly", StringComparison.Ordinal) ? "Squiggly" : "other")}");
+
+        return Verifier.Verify(report.ToString());
+    }
+
+    /// <summary>One 200x100 page carrying a FreeText and a Squiggly annotation, neither with an /AP.</summary>
+    private static byte[] BuildPageWithApLessAnnotations()
+    {
+        var objects = new[]
+        {
+            "<< /Type /Catalog /Pages 2 0 R >>",
+            "<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 200 100] /Annots [4 0 R 5 0 R] >>",
+            "<< /Type /Annot /Subtype /FreeText /Rect [10 40 190 90] /F 4 /Contents (Reviewed and approved) /DA (/Helv 12 Tf 0 0 1 rg) >>",
+            "<< /Type /Annot /Subtype /Squiggly /Rect [10 10 100 25] /QuadPoints [10 25 100 25 10 10 100 10] /F 4 >>",
+        };
+
+        var pdf = new StringBuilder("%PDF-1.7\n");
+        var offsets = new List<int>();
+        for (var i = 0; i < objects.Length; i++)
+        {
+            offsets.Add(pdf.Length);
+            pdf.Append(System.Globalization.CultureInfo.InvariantCulture, $"{i + 1} 0 obj\n{objects[i]}\nendobj\n");
+        }
+
+        var xref = pdf.Length;
+        pdf.Append(System.Globalization.CultureInfo.InvariantCulture, $"xref\n0 {objects.Length + 1}\n0000000000 65535 f \n");
+        foreach (var offset in offsets)
+        {
+            pdf.Append(System.Globalization.CultureInfo.InvariantCulture, $"{offset:D10} 00000 n \n");
+        }
+
+        pdf.Append(System.Globalization.CultureInfo.InvariantCulture, $"trailer\n<< /Size {objects.Length + 1} /Root 1 0 R >>\nstartxref\n{xref}\n%%EOF\n");
+        return Encoding.ASCII.GetBytes(pdf.ToString());
+    }
+
+    [Fact]
     public Task RasterizeSubstituteFonts()
     {
         var report = new StringBuilder();

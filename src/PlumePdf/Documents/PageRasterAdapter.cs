@@ -130,7 +130,7 @@ internal static class PageRasterAdapter
             printIntent: rasterizeOptions.PrintIntent);
     }
 
-    /// <summary>Assembles the Phase 9 annotation-pass inputs: the page's own <c>/Annots</c> array, view/print intent, and — when <paramref name="owner"/> is available — the AcroForm-backed widget-appearance-synthesis resolver (<see cref="BuildWidgetAppearanceResolver"/>).</summary>
+    /// <summary>Assembles the annotation-pass inputs: the page's own <c>/Annots</c> array, view/print intent, and — when <paramref name="owner"/> is available — the AcroForm-backed widget-appearance-synthesis resolver (<see cref="BuildWidgetAppearanceResolver"/>) and the resolver for <c>/AP</c>-less non-widget annotations (<see cref="BuildAnnotationAppearanceResolver"/>), each built independently of the other. A page with no owner document has no AcroForm to read; every public entry point supplies one, so that branch keeps the annotation walk without either resolver.</summary>
     private static AnnotationRenderOptions BuildAnnotationRenderOptions(PdfPage page, ObjectRegistry objects, PdfOptions options, PdfRasterizeOptions rasterizeOptions, DiagnosticCollection diagnostics, PdfDocument? owner)
     {
         var annotations = page.Dictionary.TryGetValue(PdfName.Annots, out var annotsValue) && Resolve(annotsValue, objects) is PdfArray annots
@@ -144,7 +144,44 @@ internal static class PageRasterAdapter
 
         var form = AcroFormReader.Read(owner, diagnostics);
         var resolver = BuildWidgetAppearanceResolver(owner, form, objects, options);
-        return new AnnotationRenderOptions(annotations, rasterizeOptions.PrintIntent, form.NeedAppearances, resolver);
+        var annotationResolver = BuildAnnotationAppearanceResolver(owner, form, objects, options);
+        return new AnnotationRenderOptions(annotations, rasterizeOptions.PrintIntent, form.NeedAppearances, resolver, annotationResolver);
+    }
+
+    /// <summary>
+    /// The production <see cref="AnnotationAppearanceSynthesizer.Resolver"/>: answers for
+    /// <c>/FreeText</c> only (every other subtype returns <see langword="null"/> with no reason,
+    /// which <c>PLUME7732</c> reports as "no appearance is synthesized for this annotation
+    /// subtype"). The AcroForm's <c>/DR</c> — read once, <see langword="null"/> when the document has
+    /// no AcroForm — is the font source the annotation's own <c>/DA</c> names; everything built goes
+    /// through a fresh <see cref="ScratchObjectRegistry"/> per annotation, discarded on return, so
+    /// nothing durable is written. A stray <see cref="PlumePdfException"/> degrades to a decline.
+    /// </summary>
+    private static AnnotationAppearanceSynthesizer.Resolver BuildAnnotationAppearanceResolver(PdfDocument owner, AcroFormReadResult form, ObjectRegistry objects, PdfOptions options)
+    {
+        var acroFormDictionary = form.AcroFormDictionary;
+        var resources = FormFiller.ResolveDictionary(owner, acroFormDictionary is not null && acroFormDictionary.TryGetValue(AcroFormNames.DR, out var drValue) ? drValue : null);
+
+        return (PdfDictionary annotation, DiagnosticCollection? resolverDiagnostics, out string? declineReason) =>
+        {
+            declineReason = null;
+            if (!annotation.TryGetValue(PdfName.Subtype, out var subtype) || subtype is not PdfName { Value: "FreeText" })
+            {
+                return null;
+            }
+
+            var scratch = ScratchObjectRegistry.CreateFor(objects, objects.NextFreshObjectNumber);
+            var generator = new AppearanceGenerator(scratch);
+            try
+            {
+                return generator.GenerateFreeTextAppearance(annotation, resources, options, resolverDiagnostics, out declineReason);
+            }
+            catch (PlumePdfException)
+            {
+                declineReason = "appearance generation failed";
+                return null;
+            }
+        };
     }
 
     /// <summary>

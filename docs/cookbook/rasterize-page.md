@@ -18,15 +18,60 @@ var options = PdfRasterizeOptions.Default with { RenderAnnotations = true };
 var image = document.Pages[0].Rasterize(options);
 ```
 
-With `RenderAnnotations` set, every visible annotation's `/AP` normal appearance paints — driven
-universally by the appearance stream itself, never bespoke per-subtype drawing. A form field
-widget with a value (`/V`) but no appearance stream yet (or a document with `/NeedAppearances`
-set) gets one synthesized on the fly, in memory, using the same generator
-`Pdf.FillForm`/`FlattenForm` use — the opened document itself is never mutated by a `Rasterize`
-call (see [architecture.md](../architecture.md)'s "Threading & mutation"). `Hidden`/`NoView`
-annotations are never painted; a non-widget annotation with no appearance stream is skipped with
-an `Info`-severity diagnostic (`PLUME7732`) rather than approximated — see
-[the error index](../errors/README.md).
+With `RenderAnnotations` set, every visible annotation's `/AP` normal appearance paints — the
+rasterizer paints appearance streams only. A form field widget with a value (`/V`) but no
+appearance stream yet (or a document with `/NeedAppearances` set) gets one synthesized on the
+fly, in memory, using the same generator `Pdf.FillForm`/`FlattenForm` use. A `FreeText`
+annotation with no appearance stream gets one built in memory from its `/Contents`, `/DA` and
+`/Rect` before painting. The opened document itself is never mutated by a `Rasterize` call (see
+[architecture.md](../architecture.md)'s "Threading & mutation"). `Hidden`/`NoView` annotations are
+never painted; any other non-widget annotation with no appearance stream is skipped with an
+`Info`-severity diagnostic (`PLUME7732`) — see [the error index](../errors/README.md).
+
+A `FreeText` annotation without an appearance, rasterized, and the diagnostics for a subtype that
+is skipped:
+
+<!-- snippet: rasterize-page-freetext -->
+<a id='snippet-rasterize-page-freetext'></a>
+```cs
+// A FreeText annotation with no /AP is given one in memory from its /Contents, /DA and /Rect;
+// the opened document is not changed. A subtype with no synthesized appearance (the Squiggly
+// here) is skipped and reported as PLUME7732 on the result.
+var options = PdfRasterizeOptions.Default with { RenderAnnotations = true };
+var image = document.Pages[0].Rasterize(options);
+var skipped = image.Diagnostics.Where(d => d.Code == "PLUME7732").ToList();
+```
+<sup><a href='/tests/PlumePdf.CookbookTests/CookbookTests.Phase8.cs#L121-L128' title='Snippet source file'>snippet source</a> | <a href='#snippet-rasterize-page-freetext' title='Start of snippet'>anchor</a></sup>
+<!-- endSnippet -->
+
+Expected output (from the backing test `CookbookTests.RasterizePage_FreeTextAnnotation`):
+
+<!-- snippet: CookbookTests.RasterizePage_FreeTextAnnotation.verified.txt -->
+<a id='snippet-CookbookTests.RasterizePage_FreeTextAnnotation.verified.txt'></a>
+```txt
+annotation text painted: True
+PLUME7732 count: 1
+skipped subtype: Squiggly
+```
+<sup><a href='/tests/PlumePdf.CookbookTests/CookbookTests.RasterizePage_FreeTextAnnotation.verified.txt#L1-L3' title='Snippet source file'>snippet source</a> | <a href='#snippet-CookbookTests.RasterizePage_FreeTextAnnotation.verified.txt' title='Start of snippet'>anchor</a></sup>
+<!-- endSnippet -->
+
+If the text does not fit the rectangle, the leading lines that fit are painted and a
+`PLUME6046` warning is recorded on the result; the full text stays in `/Contents`. Other verbs
+(`FlattenForm`, `Stamp`, `Save`) do not build this appearance, so it exists in `Rasterize` output
+only. Text-pattern redaction does not match annotation `/Contents`, so annotation text that was
+previously invisible in rasterized output now shows.
+
+Differences from other viewers (the synthesized appearance is a layout the rasterizer chooses; it
+differs from some viewers in these respects):
+
+- Text wraps to the rectangle width and honours line breaks in `/Contents`; a single word wider
+  than the rectangle overflows and is clipped.
+- `/DA` font names `TiRo` and `Cour` select the serif and monospace faces; other names, and any
+  font that cannot be resolved, use Helvetica.
+- The border is always drawn in the text colour unless `/BS /W` is `0`; `/Border` is ignored.
+- Text outside WinAnsi (CJK, Cyrillic, emoji, ...) is not synthesized; the annotation is skipped
+  with `PLUME7732`.
 
 Add `PrintIntent = true` to render for a print target instead of on-screen viewing: `Print`-only
 annotations paint, `NoView`-only ones (visible on screen, suppressed on print) are honored the

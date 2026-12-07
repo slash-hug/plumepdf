@@ -94,6 +94,45 @@ public class RasterReadOnlyInvariantTests
         Assert.False(widgetAfter!.ContainsKey(PdfName.AP), "the real widget dictionary must still have no /AP after Rasterize — synthesis is render-time-only");
     }
 
+    [Theory]
+    [InlineData(false)] // no AcroForm: the Standard-14 fallback path.
+    [InlineData(true)]  // /DA font resolved through an indirect /DR entry.
+    public void Rasterize_WithApLessFreeText_NeverMutatesTheRealObjectRegistry(bool withDr)
+    {
+        var catalogExtra = withDr ? " /AcroForm << /Fields [] /DR << /Font << /Helv 6 0 R >> >> >>" : string.Empty;
+        var annotation = "<< /Type /Annot /Subtype /FreeText /Rect [20 20 180 80] /Contents (Hello World) /DA (/Helv 12 Tf 0 g) /C [1 1 0] >>";
+        using var document = PdfDocument.Open(FreeTextRasterizeTests.BuildPdf(catalogExtra, [annotation]));
+
+        var annotRef = new IndirectReference(7, 0);
+        var annot = document.Objects[annotRef] as PdfDictionary ?? throw new InvalidOperationException("fixture annotation missing");
+        Assert.False(annot.ContainsKey(PdfName.AP), "fixture precondition: the annotation must start with no /AP");
+
+        var beforeDirty = document.Objects.DirtyObjects.Count;
+        var beforeProbe = document.Objects.AllocateNumber();
+
+        var image = document.Pages[0].Rasterize(new PdfRasterizeOptions { Dpi = 72, RenderAnnotations = true });
+
+        Assert.Contains(image.Frames[0].Pixels.ToArray(), b => b != 0xFF); // the appearance really painted.
+        var afterProbe = document.Objects.AllocateNumber();
+        Assert.Equal(beforeProbe.Number + 1, afterProbe.Number);
+        Assert.Equal(beforeDirty, document.Objects.DirtyObjects.Count);
+        Assert.False(((PdfDictionary)document.Objects[annotRef]).ContainsKey(PdfName.AP), "synthesis is render-time-only: /AP must not appear on the real annotation");
+    }
+
+    [Fact]
+    public void Rasterize_ApLessFreeText_IsSafeAndIdenticalUnderConcurrentCalls()
+    {
+        var annotation = "<< /Type /Annot /Subtype /FreeText /Rect [20 20 180 80] /Contents (Hello World) /DA (/Helv 12 Tf 0 g) >>";
+        using var document = PdfDocument.Open(FreeTextRasterizeTests.BuildPdf(" /AcroForm << /Fields [] /DR << /Font << /Helv 6 0 R >> >> >>", [annotation]));
+        var options = new PdfRasterizeOptions { Dpi = 72, RenderAnnotations = true };
+        var expected = document.Pages[0].Rasterize(options).Frames[0].Pixels.ToArray();
+
+        var results = new byte[8][];
+        Parallel.For(0, results.Length, i => results[i] = document.Pages[0].Rasterize(options).Frames[0].Pixels.ToArray());
+
+        Assert.All(results, r => Assert.True(expected.AsSpan().SequenceEqual(r)));
+    }
+
     private static byte[] BuildVNoApWidgetDocument()
     {
         var buffer = new List<byte>();
