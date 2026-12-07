@@ -10,11 +10,18 @@ namespace PlumePdf.Documents.Forms.Appearances;
 /// </summary>
 internal static class VariableTextLayout
 {
-    private const double Inset = 2.0;
+    /// <summary>The padding, in points, left on every side of the box.</summary>
+    internal const double Inset = 2.0;
     private const double LinePitch = 1.15;
     private const double DescentAllowance = 0.28;
     private const double MinAutoSize = 4.0;
     private const double MaxAutoSize = 24.0;
+
+    // Single-line vertical placement and auto-size for FreeText: the line box is the font's
+    // ascent plus descent (0.905 + 0.212 em for the Helvetica-class faces), centred in the box.
+    private const double LineBox = 1.117;
+    private const double FreeTextDescent = 0.212;
+    private static readonly double[] AutoSizeSteps = [4, 6, 8, 9, 10, 12, 14, 18, 20, 25, 30, 35, 40, 45, 50, 55, 60, 70, 80, 90, 100, 110, 120, 130, 144];
 
     /// <summary>One positioned line: the text and its baseline origin in the appearance's BBox space.</summary>
     internal readonly record struct Line(string Text, double X, double Y);
@@ -23,7 +30,9 @@ internal static class VariableTextLayout
     /// Lays out <paramref name="text"/>. <paramref name="measure"/> returns a string's width
     /// at font size 1 (i.e. glyph-space widths / 1000 summed). Returns the effective font
     /// size and the positioned lines; <paramref name="truncated"/> is set when a multiline
-    /// field had more lines than fit.
+    /// field had more lines than fit. <paramref name="freeTextMetrics"/> switches a single line to
+    /// the FreeText placement (line box centred; stepped auto-size); the default keeps the widget
+    /// geometry exactly.
     /// </summary>
     public static (double FontSize, IReadOnlyList<Line> Lines) Layout(
         string text,
@@ -33,7 +42,8 @@ internal static class VariableTextLayout
         double requestedSize,
         int quadding,
         bool multiline,
-        out bool truncated)
+        out bool truncated,
+        bool freeTextMetrics = false)
     {
         truncated = false;
         var availableWidth = Math.Max(width - (2 * Inset), 1);
@@ -41,7 +51,9 @@ internal static class VariableTextLayout
 
         if (!multiline)
         {
-            var size = requestedSize > 0 ? requestedSize : AutoSize(text, measure, availableWidth, availableHeight);
+            var size = requestedSize > 0
+                ? requestedSize
+                : freeTextMetrics ? SteppedAutoSize(text, measure, availableWidth, availableHeight) : AutoSize(text, measure, availableWidth, availableHeight);
             var textWidth = measure(text) * size;
             var x = Inset + (quadding switch
             {
@@ -49,7 +61,9 @@ internal static class VariableTextLayout
                 2 => Math.Max(0, availableWidth - textWidth),
                 _ => 0,
             });
-            var y = ((height - size) / 2) + (DescentAllowance * size);
+            var y = freeTextMetrics
+                ? ((height - (LineBox * size)) / 2) + (FreeTextDescent * size)
+                : ((height - size) / 2) + (DescentAllowance * size);
             return (size, [new Line(text, x, y)]);
         }
 
@@ -77,6 +91,26 @@ internal static class VariableTextLayout
         }
 
         return (lineSize, lines);
+    }
+
+    // The largest step whose single line (ascent + descent, in em) fits the available height and
+    // whose text fits the available width — the stepped auto-size reference renderers use for a
+    // 0-size /DA, rather than a continuous shrink-to-fit capped at 24.
+    private static double SteppedAutoSize(string text, Func<string, double> measure, double availableWidth, double availableHeight)
+    {
+        var unit = measure(text);
+        var chosen = AutoSizeSteps[0];
+        foreach (var step in AutoSizeSteps)
+        {
+            if ((LineBox * step > availableHeight) || (unit * step > availableWidth))
+            {
+                break;
+            }
+
+            chosen = step;
+        }
+
+        return chosen;
     }
 
     private static double AutoSize(string text, Func<string, double> measure, double availableWidth, double availableHeight)
