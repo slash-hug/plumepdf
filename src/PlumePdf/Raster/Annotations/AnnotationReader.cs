@@ -91,6 +91,11 @@ internal static class AnnotationReader
 
             var appearanceStream = ResolveNormalAppearance(annotation, objects, out var authoredBlank);
 
+            // The registry this annotation's appearance is resolved and painted through: the
+            // document's own, unless a synthesized widget appearance brings the scratch registry
+            // it was generated in (whose private allocations resolve nowhere else).
+            var appearanceObjects = objects;
+
             // ISO 32000-1 §12.7.3.3: NeedAppearances asks a consumer to regenerate EVERY widget's
             // appearance, not only ones lacking an /AP — so under it we offer even an
             // already-appearanced widget to the synthesizer and prefer the freshly-synthesized
@@ -105,9 +110,10 @@ internal static class AnnotationReader
             // offered to the annotation resolver below like one with no /AP at all.
             if (isWidget && ((appearanceStream is null && !authoredBlank) || annotationOptions.NeedAppearances))
             {
-                if (WidgetAppearanceSynthesizer.TryResolveAppearance(annotation, annotationOptions.NeedAppearances, annotationOptions.WidgetAppearanceResolver, diagnostics, out var synthesized))
+                if (WidgetAppearanceSynthesizer.TryResolveAppearance(annotation, annotationOptions.NeedAppearances, annotationOptions.WidgetAppearanceResolver, diagnostics, out var synthesized, out var synthesizedObjects))
                 {
                     appearanceStream = synthesized;
+                    appearanceObjects = synthesizedObjects ?? objects;
                 }
             }
 
@@ -132,14 +138,14 @@ internal static class AnnotationReader
                 continue; // PLUME7732 recorded above for a non-widget; a widget with no /AP and no synthesis available degrades silently (same posture as an unresolved ImageResolver).
             }
 
-            if (!AnnotationAppearance.TryResolve(annotation, appearanceStream, objects, options, diagnostics, out var placement))
+            if (!AnnotationAppearance.TryResolve(annotation, appearanceStream, appearanceObjects, options, diagnostics, out var placement))
             {
                 continue; // PLUME7731 already recorded inside TryResolve.
             }
 
             var annotationCtm = PdfMatrix.Multiply(placement.Ctm, pageToDevice);
-            var displayList = RasterInterpreter.BuildDisplayList(placement.ContentBytes, placement.Resources, annotationCtm, options, diagnostics, objects, imageResolver, optionalContent: optionalContent, printIntent: annotationOptions.PrintIntent);
-            RasterInterpreter.Paint(surface, displayList, paintContext, options, objects, diagnostics);
+            var displayList = RasterInterpreter.BuildDisplayList(placement.ContentBytes, placement.Resources, annotationCtm, options, diagnostics, appearanceObjects, imageResolver, optionalContent: optionalContent, printIntent: annotationOptions.PrintIntent);
+            RasterInterpreter.Paint(surface, displayList, paintContext, options, appearanceObjects, diagnostics);
         }
     }
 

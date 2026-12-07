@@ -222,8 +222,9 @@ internal static class PageRasterAdapter
         var resources = FormFiller.ResolveDictionary(owner, acroFormDictionary is not null && acroFormDictionary.TryGetValue(AcroFormNames.DR, out var drValue) ? drValue : null) ?? new PdfDictionary();
         var formDefaultAppearance = FormFiller.ReadDaString(owner, acroFormDictionary is not null && acroFormDictionary.TryGetValue(AcroFormNames.DA, out var formDa) ? formDa : null);
 
-        return (widget, resolverDiagnostics) =>
+        return (PdfDictionary widget, DiagnosticCollection? resolverDiagnostics, out ObjectRegistry? appearanceObjects) =>
         {
+            appearanceObjects = null;
             if (!widgetToField.TryGetValue(widget, out var field))
             {
                 return null; // Not a widget this document's own field tree recognizes — nothing to synthesize from.
@@ -242,12 +243,16 @@ internal static class PageRasterAdapter
 
             // The linchpin decision: a fresh scratch registry per widget, seeded
             // past every object number the real document is known to use, its writes discarded
-            // the moment this delegate returns — the real document.Objects is never touched.
+            // once this widget's appearance has been painted — the real document.Objects is never touched.
             var scratch = ScratchObjectRegistry.CreateFor(objects, objects.NextFreshObjectNumber);
             var generator = new AppearanceGenerator(scratch);
             try
             {
                 var reference = generator.GenerateAppearance(fieldValue, widget, effectiveDa, resources, scratch, options, resolverDiagnostics);
+
+                // The appearance is painted through this scratch registry: what the generator
+                // allocated in it (the stream, a check mark's font) resolves nowhere else.
+                appearanceObjects = scratch;
                 return scratch[reference] as PdfStream;
             }
             catch (PlumePdfException)

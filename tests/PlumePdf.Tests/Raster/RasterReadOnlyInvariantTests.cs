@@ -55,12 +55,13 @@ public class RasterReadOnlyInvariantTests
         var beforeDirty = document.Objects.DirtyObjects.Count;
         var beforeProbe = document.Objects.AllocateNumber();
 
-        WidgetAppearanceSynthesizer.Resolver resolver = (w, diagnostics) =>
+        WidgetAppearanceSynthesizer.Resolver resolver = (PdfDictionary w, DiagnosticCollection? diagnostics, out ObjectRegistry? appearanceObjects) =>
         {
             // A genuinely real synthesis path: a fresh scratch registry per call, seeded
             // far past anything this tiny fixture could ever use, so it can never collide with a
             // real object number regardless of how many objects the fixture grows to.
             var scratch = ScratchObjectRegistry.CreateFor(document.Objects, nextObjectNumber: 1000);
+            appearanceObjects = scratch;
             var generator = new AppearanceGenerator(scratch);
             var value = new FieldValue(FormFieldKind.Text, "Hello", null);
             var reference = generator.GenerateAppearance(value, w, "/Helv 12 Tf 0 g", dr, scratch, PdfOptions.Default, diagnostics);

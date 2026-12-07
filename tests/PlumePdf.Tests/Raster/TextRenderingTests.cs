@@ -1023,6 +1023,28 @@ public class TextRenderingTests
         Assert.Contains(diagnostics, d => d.Code == "PLUME7510");
     }
 
+    [Fact]
+    public void TextShownWithAFontResourceThatDoesNotResolve_PaintsNothing_AndSaysSoOnce()
+    {
+        // /F9 is not in /Resources /Font. Three strings in it: one diagnostic, not three.
+        var diagnostics = new DiagnosticCollection();
+        var frame = Rasterizer.Rasterize(
+            Bytes("BT /F9 48 Tf 20 30 Td (A) Tj (B) Tj (C) Tj ET"),
+            new PdfDictionary(),
+            mediaBoxWidth: 100,
+            mediaBoxHeight: 100,
+            pixelWidth: 100,
+            pixelHeight: 100,
+            PdfOptions.Default, RasterPaintContext.Default,
+            diagnostics,
+            EmptyObjects());
+
+        Assert.Equal(0, Analyze(frame).Total);
+        var diagnostic = Assert.Single(diagnostics, d => d.Code == "PLUME7755");
+        Assert.Equal(DiagnosticSeverity.Warning, diagnostic.Severity);
+        Assert.Contains("\"F9\"", diagnostic.Message);
+    }
+
     private static PdfDictionary MacRomanOnlyTrueTypeFont(int format, int macCode, int flags, out ObjectRegistry objects)
     {
         Assert.True(SubstituteFontStore.TryGetFont("LiberationSans-Regular", FontReadLimits.Default, out var lib));

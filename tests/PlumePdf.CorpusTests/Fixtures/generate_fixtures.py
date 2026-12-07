@@ -691,6 +691,44 @@ def build_freetext(contents: bytes, extra: list[tuple[str, bytes]]) -> bytes:
     return classic_xref_and_trailer(buf, offsets, 5, trailer)
 
 
+def build_button_noap() -> bytes:
+    """One-page fixture with a single check box that is ON (/V /Yes, /AS /Yes) and stores NO /AP,
+    for the oracle leg covering a viewer-synthesized button mark. The 200 x 100 pt page carries
+    only the 60 x 60 pt widget at [70 20 130 80], so every ink pixel belongs to the synthesized
+    mark. The field is merged with its widget and listed in the catalog's /AcroForm /Fields."""
+    widget = [
+        ("Type", name("Annot")),
+        ("Subtype", name("Widget")),
+        ("FT", name("Btn")),
+        ("T", string_literal(b"cb")),
+        ("V", name("Yes")),
+        ("AS", name("Yes")),
+        ("Rect", arr([num(70), num(20), num(130), num(80)])),
+        ("F", num(4)),
+        ("P", ref(3)),
+    ]
+    objs = {
+        1: indirect_obj(1, 0, pdf_dict([("Type", name("Catalog")), ("Pages", ref(2)), ("AcroForm", pdf_dict([("Fields", arr([ref(4)]))]))])),
+        2: indirect_obj(2, 0, pdf_dict([("Type", name("Pages")), ("Kids", arr([ref(3)])), ("Count", num(1))])),
+        3: indirect_obj(
+            3,
+            0,
+            pdf_dict(
+                [
+                    ("Type", name("Page")),
+                    ("Parent", ref(2)),
+                    ("MediaBox", arr([num(0), num(0), num(200), num(100)])),
+                    ("Annots", arr([ref(4)])),
+                ]
+            ),
+        ),
+        4: indirect_obj(4, 0, pdf_dict(widget)),
+    }
+    buf, offsets = layout(HEADER, [(n, objs[n]) for n in sorted(objs)])
+    trailer = [("Size", num(5)), ("Root", ref(1)), ("ID", arr([hex_string(DOC_ID), hex_string(DOC_ID)]))]
+    return classic_xref_and_trailer(buf, offsets, 5, trailer)
+
+
 def da(spec: bytes) -> tuple[str, bytes]:
     return ("DA", string_literal(spec))
 
@@ -1122,6 +1160,7 @@ def main() -> None:
     write("freetext-autosize.pdf", build_freetext(b"Hi", [da(b"/Helv 0 Tf 0 g")]))
     write("freetext-da-color.pdf", build_freetext(b"Red text", [da(b"/Helv 12 Tf 1 0 0 rg")]))
     write("freetext-noda.pdf", build_freetext(b"No DA at all", []))
+    write("button-noap.pdf", build_button_noap())
 
     build_encrypted("RC4-40.pdf", revision=2, key_len=5, v=1, cf_name=None, aes=False)
     build_encrypted("RC4-128.pdf", revision=3, key_len=16, v=2, cf_name=None, aes=False)

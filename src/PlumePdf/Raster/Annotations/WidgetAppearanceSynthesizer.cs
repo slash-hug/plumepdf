@@ -25,7 +25,11 @@ namespace PlumePdf.Raster.Annotations;
 /// substitute font dictionary, and so on — must go through a scratch <c>ObjectRegistry</c>
 /// (<c>Raster.ScratchObjectRegistry.CreateFor</c>), never the real document's own
 /// <c>document.Objects</c>, so the returned <see cref="PdfStream"/> is a value nothing durable
-/// was written to reach. This type's own job is orchestration only (deciding <em>whether</em> to
+/// was written to reach. Those scratch objects exist nowhere else, so the resolver hands the
+/// scratch registry back with the stream and the appearance is painted through it: a reference
+/// in the stream's <c>/Resources</c> to a scratch-allocated object (the check mark's font)
+/// resolves only there, and resolved against the document's own registry would find nothing and
+/// paint nothing. This type's own job is orchestration only (deciding <em>whether</em> to
 /// call the resolver, per the annotation's <c>/V</c>/<c>NeedAppearances</c> state) — it never
 /// touches an <see cref="ObjectRegistry"/> itself, so it cannot get that invariant wrong.
 /// </para>
@@ -43,7 +47,8 @@ internal static class WidgetAppearanceSynthesizer
     /// </summary>
     /// <param name="widget">The widget annotation dictionary (the merged field+widget shape is the norm).</param>
     /// <param name="diagnostics">Where the implementation should record any recoverable generation deviation.</param>
-    public delegate PdfStream? Resolver(PdfDictionary widget, DiagnosticCollection? diagnostics);
+    /// <param name="appearanceObjects">The registry the returned stream must be painted through — the scratch registry it was generated in, which reads through to the document. <see langword="null"/> when the stream references nothing outside the document's own registry.</param>
+    public delegate PdfStream? Resolver(PdfDictionary widget, DiagnosticCollection? diagnostics, out ObjectRegistry? appearanceObjects);
 
     /// <summary>
     /// Attempts to obtain <paramref name="widget"/>'s synthesized appearance via
@@ -53,10 +58,11 @@ internal static class WidgetAppearanceSynthesizer
     /// when the widget has neither a usable <c>/V</c> nor <paramref name="needAppearances"/> is
     /// set (nothing to synthesize from), or when <paramref name="resolver"/> itself declines.
     /// </summary>
-    public static bool TryResolveAppearance(PdfDictionary widget, bool needAppearances, Resolver? resolver, DiagnosticCollection? diagnostics, out PdfStream appearance)
+    public static bool TryResolveAppearance(PdfDictionary widget, bool needAppearances, Resolver? resolver, DiagnosticCollection? diagnostics, out PdfStream appearance, out ObjectRegistry? appearanceObjects)
     {
         ArgumentNullException.ThrowIfNull(widget);
         appearance = null!;
+        appearanceObjects = null;
 
         if (resolver is null)
         {
@@ -69,11 +75,13 @@ internal static class WidgetAppearanceSynthesizer
             return false;
         }
 
-        var result = resolver(widget, diagnostics);
+        var result = resolver(widget, diagnostics, out var resultObjects);
         if (result is null)
         {
             return false;
         }
+
+        appearanceObjects = resultObjects;
 
         appearance = result;
         return true;

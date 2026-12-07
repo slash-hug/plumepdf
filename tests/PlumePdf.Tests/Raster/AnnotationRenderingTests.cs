@@ -70,9 +70,10 @@ public class AnnotationRenderingTests
         var dr = acroForm[PdfName.DR] as PdfDictionary ?? throw new InvalidOperationException();
         var annotations = page[PdfName.Annots] as PdfArray;
 
-        WidgetAppearanceSynthesizer.Resolver resolver = (widget, diagnostics) =>
+        WidgetAppearanceSynthesizer.Resolver resolver = (PdfDictionary widget, DiagnosticCollection? diagnostics, out ObjectRegistry? appearanceObjects) =>
         {
             var scratch = ScratchObjectRegistry.CreateFor(document.Objects, nextObjectNumber: 1000);
+            appearanceObjects = scratch;
             var generator = new AppearanceGenerator(scratch);
             var value = new FieldValue(FormFieldKind.Text, "Hi", null);
             var reference = generator.GenerateAppearance(value, widget, "/Helv 12 Tf 0 g", dr, scratch, PdfOptions.Default, diagnostics);
@@ -121,7 +122,11 @@ public class AnnotationRenderingTests
 
         // A resolver that would paint blue for ANY widget it is offered — so a widget that stays
         // white below was never offered to synthesis at all.
-        WidgetAppearanceSynthesizer.Resolver resolver = (_, _) => blueForm;
+        WidgetAppearanceSynthesizer.Resolver resolver = (PdfDictionary _, DiagnosticCollection? _, out ObjectRegistry? appearanceObjects) =>
+        {
+            appearanceObjects = null;
+            return blueForm;
+        };
         var diagnostics = new DiagnosticCollection();
         var annotationOptions = new AnnotationRenderOptions(annotations, PrintIntent: false, NeedAppearances: false, WidgetAppearanceResolver: resolver);
 
