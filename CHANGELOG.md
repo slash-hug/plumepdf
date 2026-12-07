@@ -7,6 +7,13 @@ only by diffing output. Entries land in the same change as the behavior they des
 
 ## [Unreleased]
 
+## [1.0.0-preview.11] — 2026-12-07
+
+This release is about pages that rasterized with text or marks missing. `Rasterize` now draws
+text set in the fonts macOS Preview writes, `FreeText` annotations that store no appearance, and
+checked check boxes and radio buttons that store none. Two cases that used to drop text silently
+now say so (`PLUME7754`, `PLUME7755`). There is no API change.
+
 ### Added
 
 - **`Rasterize` paints `FreeText` annotations that carry no `/AP`.** With
@@ -28,6 +35,9 @@ only by diffing output. Entries land in the same change as the behavior they des
   `Rasterize` only.
 - Text-pattern redaction does not match annotation `/Contents`, so annotation text that was
   invisible in `Rasterize` output is now visible there.
+- `cmap` formats 0 and 6 are accepted as a Unicode map when the subtable is on a non-Macintosh
+  platform. A font whose only subtable is Macintosh Roman is still refused for embedding
+  (`PLUME8008`); the message now says "no subtable usable as a Unicode map".
 
 ### Fixed
 
@@ -51,12 +61,6 @@ only by diffing output. Entries land in the same change as the behavior they des
 - An embedded simple TrueType/OpenType font whose `cmap` has no readable subtable at all now
   renders through a bundled substitute face and records the new `PLUME7754` (`Warning`), plus
   the usual `PLUME7510`, instead of painting nothing silently.
-
-### Changed
-
-- `cmap` formats 0 and 6 are accepted as a Unicode map when the subtable is on a non-Macintosh
-  platform. A font whose only subtable is Macintosh Roman is still refused for embedding
-  (`PLUME8008`); the message now says "no subtable usable as a Unicode map".
 
 ## [1.0.0-preview.10] — 2026-11-13
 
@@ -430,7 +434,8 @@ circulated before the public repository existed, and NuGet would rank them above
 - Coded errors throughout: every failure carries a stable `PLUME####` code and an
   `Exception.HelpLink` to its reference page under `docs/errors/`.
 
-[Unreleased]: https://github.com/slash-hug/plumepdf/compare/v1.0.0-preview.10...HEAD
+[Unreleased]: https://github.com/slash-hug/plumepdf/compare/v1.0.0-preview.11...HEAD
+[1.0.0-preview.11]: https://github.com/slash-hug/plumepdf/releases/tag/v1.0.0-preview.11
 [1.0.0-preview.10]: https://github.com/slash-hug/plumepdf/releases/tag/v1.0.0-preview.10
 [1.0.0-preview.9]: https://github.com/slash-hug/plumepdf/releases/tag/v1.0.0-preview.9
 [1.0.0-preview.8]: https://github.com/slash-hug/plumepdf/releases/tag/v1.0.0-preview.8
