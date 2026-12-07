@@ -19,6 +19,10 @@ internal static class VariableTextLayout
 
     // Single-line vertical placement and auto-size for FreeText: the line box is the font's
     // ascent plus descent (0.905 + 0.212 em for the Helvetica-class faces), centred in the box.
+    // Auto-size takes the largest step whose line box fits the box less its border on each side.
+    // The step sequence and that fit rule were measured against PDFium renders (sizes 8, 10, 14,
+    // 20, 25, 30, 40, 50, 55, 60 and 70 observed across box heights 12-80 with and without a
+    // border); the remaining steps follow the same progression unmeasured.
     private const double LineBox = 1.117;
     private const double FreeTextDescent = 0.212;
     private static readonly double[] AutoSizeSteps = [4, 6, 8, 9, 10, 12, 14, 18, 20, 25, 30, 35, 40, 45, 50, 55, 60, 70, 80, 90, 100, 110, 120, 130, 144];
@@ -30,9 +34,9 @@ internal static class VariableTextLayout
     /// Lays out <paramref name="text"/>. <paramref name="measure"/> returns a string's width
     /// at font size 1 (i.e. glyph-space widths / 1000 summed). Returns the effective font
     /// size and the positioned lines; <paramref name="truncated"/> is set when a multiline
-    /// field had more lines than fit. <paramref name="freeTextMetrics"/> switches a single line to
-    /// the FreeText placement (line box centred; stepped auto-size); the default keeps the widget
-    /// geometry exactly.
+    /// field had more lines than fit. A non-null <paramref name="freeTextBorderWidth"/> switches a
+    /// single line to the FreeText placement (line box centred; stepped auto-size inside the
+    /// border); the default keeps the widget geometry exactly.
     /// </summary>
     public static (double FontSize, IReadOnlyList<Line> Lines) Layout(
         string text,
@@ -43,17 +47,18 @@ internal static class VariableTextLayout
         int quadding,
         bool multiline,
         out bool truncated,
-        bool freeTextMetrics = false)
+        double? freeTextBorderWidth = null)
     {
         truncated = false;
         var availableWidth = Math.Max(width - (2 * Inset), 1);
         var availableHeight = Math.Max(height - (2 * Inset), 1);
+        var freeTextMetrics = freeTextBorderWidth is not null;
 
         if (!multiline)
         {
             var size = requestedSize > 0
                 ? requestedSize
-                : freeTextMetrics ? SteppedAutoSize(text, measure, availableWidth, availableHeight) : AutoSize(text, measure, availableWidth, availableHeight);
+                : freeTextMetrics ? SteppedAutoSize(text, measure, Math.Max(width - (2 * freeTextBorderWidth!.Value), 1), Math.Max(height - (2 * freeTextBorderWidth.Value), 1)) : AutoSize(text, measure, availableWidth, availableHeight);
             var textWidth = measure(text) * size;
             var x = Inset + (quadding switch
             {

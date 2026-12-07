@@ -248,9 +248,9 @@ internal sealed class AppearanceGenerator : IAppearanceGenerator
         double width,
         double height,
         PdfDictionary streamResources,
-        bool freeText = false)
+        double? freeTextBorderWidth = null)
     {
-        var (effectiveSize, lines) = VariableTextLayout.Layout(text, s => MeasureAtOne(font, s), width, height, parsed.FontSize, quadding, multiline, out var truncated, freeText);
+        var (effectiveSize, lines) = VariableTextLayout.Layout(text, s => MeasureAtOne(font, s), width, height, parsed.FontSize, quadding, multiline, out var truncated, freeTextBorderWidth);
 
         var fontDir = new PdfDictionary();
         fontDir.Set(PdfName.Get(TextFontResource), font.ResourceValue);
@@ -406,7 +406,7 @@ internal sealed class AppearanceGenerator : IAppearanceGenerator
             var multiline = text.Contains('\n')
                 || (parsed.FontSize > 0 && MeasureAtOne(font, text) * parsed.FontSize > available);
 
-            var truncated = EmitText(csb, text, parsed, font, quadding, multiline, width, height, streamResources, freeText: true);
+            var truncated = EmitText(csb, text, parsed, font, quadding, multiline, width, height, streamResources, freeTextBorderWidth: Math.Max(borderWidth, 0));
             if (truncated)
             {
                 diagnostics?.Add(new PdfDiagnostic("PLUME6046", DiagnosticSeverity.Warning, "FreeText annotation /Contents did not fit the annotation's rectangle; trailing lines were omitted from the synthesized appearance (the full text is still in /Contents)."));
