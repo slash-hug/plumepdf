@@ -8,10 +8,11 @@ namespace PlumePdf.Raster.Annotations;
 /// The universal <c>/Annots</c> walk (ISO 32000-1 §12.5.6): unlike
 /// <c>Documents.Forms.WidgetAnnotationReader</c> (widgets only, for form fill/flatten), this reads
 /// every annotation subtype so <c>Rasterizer.Rasterize</c>'s post-content-stream annotation pass
-/// can paint each visible one's <c>/AP</c> normal appearance — the engine is
-/// <c>/AP</c>-driven only (no bespoke per-subtype drawing, tracked for 1.x); a non-widget annotation with
-/// no usable <c>/AP</c> skips with a <c>PLUME7732</c> diagnostic, while a widget with none falls
-/// through to <see cref="WidgetAppearanceSynthesizer"/>.
+/// can paint each visible one's <c>/AP</c> normal appearance — the engine paints appearance
+/// streams only. A widget with no usable <c>/AP</c> falls through to
+/// <see cref="WidgetAppearanceSynthesizer"/>; a non-widget with none is offered to the injected
+/// <see cref="AnnotationAppearanceSynthesizer.Resolver"/>, which may build an appearance stream
+/// for it in memory, and skips with a <c>PLUME7732</c> diagnostic when it does not.
 /// </summary>
 internal static class AnnotationReader
 {
@@ -100,7 +101,8 @@ internal static class AnnotationReader
             // An authored blank (the selected appearance state has no entry — an unchecked box
             // whose /N carries only its on-state) is a real appearance, not a missing one: it is
             // offered to synthesis only under NeedAppearances. Only widgets have an
-            // off-state; a non-widget whose state resolves to nothing still records PLUME7732.
+            // off-state; a non-widget whose state resolves to nothing has no appearance, and is
+            // offered to the annotation resolver below like one with no /AP at all.
             if (isWidget && ((appearanceStream is null && !authoredBlank) || annotationOptions.NeedAppearances))
             {
                 if (WidgetAppearanceSynthesizer.TryResolveAppearance(annotation, annotationOptions.NeedAppearances, annotationOptions.WidgetAppearanceResolver, diagnostics, out var synthesized))
@@ -109,15 +111,25 @@ internal static class AnnotationReader
                 }
             }
 
-            if (appearanceStream is null)
+            if (appearanceStream is null && !isWidget)
             {
-                if (!isWidget)
+                // The reader does not filter by subtype: the resolver decides which it answers
+                // for, so supporting another subtype never touches this layer.
+                string? declineReason = null;
+                appearanceStream = annotationOptions.AnnotationAppearanceResolver?.Invoke(annotation, diagnostics, out declineReason);
+                if (appearanceStream is null)
                 {
                     var subtypeText = subtype is PdfName sn ? sn.Value : "?";
-                    diagnostics?.Add(new PdfDiagnostic("PLUME7732", DiagnosticSeverity.Info, $"A /{subtypeText} annotation has no usable /AP normal appearance; skipped (non-widget annotations are /AP-driven only, no bespoke per-subtype drawing)."));
+                    var message = declineReason is null
+                        ? $"A /{subtypeText} annotation has no usable /AP normal appearance; skipped (no appearance is synthesized for this annotation subtype)."
+                        : $"A /{subtypeText} annotation has no usable /AP normal appearance and one could not be synthesized ({declineReason}); skipped.";
+                    diagnostics?.Add(new PdfDiagnostic("PLUME7732", DiagnosticSeverity.Info, message));
                 }
+            }
 
-                continue; // A widget with no /AP and no synthesis available degrades silently (same posture as an unresolved ImageResolver).
+            if (appearanceStream is null)
+            {
+                continue; // PLUME7732 recorded above for a non-widget; a widget with no /AP and no synthesis available degrades silently (same posture as an unresolved ImageResolver).
             }
 
             if (!AnnotationAppearance.TryResolve(annotation, appearanceStream, objects, options, diagnostics, out var placement))
@@ -175,7 +187,7 @@ internal static class AnnotationReader
         // Only a state with NO entry is an authored blank. A present entry that is not a stream
         // (a dangling reference, a mistyped object) is a malformed /AP — the caller keeps its
         // PLUME7732 / synthesis handling for that. Either way a non-widget has no off-state, so
-        // the caller treats its blank as a defect.
+        // the caller treats its blank as having no appearance.
         authoredBlank = !present;
         return null;
     }
@@ -208,8 +220,8 @@ internal static class AnnotationReader
 
 /// <summary>
 /// Bundles one <c>Rasterizer.Rasterize</c> call's annotation-rendering inputs (the
-/// page's own <c>/Annots</c> array, view/print intent, <c>NeedAppearances</c>, and the
-/// Documents-layer-injected <see cref="WidgetAppearanceSynthesizer.Resolver"/> seam) so
+/// page's own <c>/Annots</c> array, view/print intent, <c>NeedAppearances</c>, and the two
+/// Documents-layer-injected appearance-synthesis seams) so
 /// <c>Rasterizer.Rasterize</c>'s already-long parameter list doesn't grow further. A
 /// <see langword="null"/> <see cref="Annotations"/> — or passing no <see cref="AnnotationRenderOptions"/>
 /// at all to <c>Rasterizer.Rasterize</c> — is the <c>RenderAnnotations</c>-off gate: the caller
@@ -220,8 +232,10 @@ internal static class AnnotationReader
 /// <param name="PrintIntent">Whether to render for print (honors <c>/Print</c>, ignores <c>/NoView</c>) rather than view (the reverse) — <see cref="PdfRasterizeOptions.PrintIntent"/>.</param>
 /// <param name="NeedAppearances">The AcroForm's own <c>NeedAppearances</c> flag — when set, every widget (not only ones with a <c>/V</c> and no <c>/AP</c>) is offered to <see cref="WidgetAppearanceResolver"/>.</param>
 /// <param name="WidgetAppearanceResolver">Synthesizes a <c>/V</c>-no-<c>/AP</c> (or <see cref="NeedAppearances"/>) widget's appearance — see <see cref="WidgetAppearanceSynthesizer"/>'s remarks for why this is injected. <see langword="null"/> degrades every such widget to "not painted".</param>
+/// <param name="AnnotationAppearanceResolver">Offered every non-widget annotation whose normal appearance resolved to nothing — see <see cref="AnnotationAppearanceSynthesizer"/>. <see langword="null"/> skips every such annotation with <c>PLUME7732</c>.</param>
 internal sealed record AnnotationRenderOptions(
     PdfArray? Annotations,
     bool PrintIntent,
     bool NeedAppearances,
-    WidgetAppearanceSynthesizer.Resolver? WidgetAppearanceResolver);
+    WidgetAppearanceSynthesizer.Resolver? WidgetAppearanceResolver,
+    AnnotationAppearanceSynthesizer.Resolver? AnnotationAppearanceResolver = null);
