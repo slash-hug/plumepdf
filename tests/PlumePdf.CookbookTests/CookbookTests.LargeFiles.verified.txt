@@ -1,3 +1,4 @@
-﻿Pages: 5
+﻿Declared page count: 5
+Pages: 5
 Images extracted: 5
 Rewritten copy reopens with pages: 5

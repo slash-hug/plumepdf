@@ -7,7 +7,7 @@ description: Use when reading, merging, splitting, reordering, appending or addi
 
 Two names start most reading/manipulation tasks:
 
-- **`PdfDocument`** — the hub. `PdfDocument.Open(path | Stream | ReadOnlyMemory<byte>, PdfOptions?)` (plus `OpenAsync`); instance surface: `Pages` (count/index/`Move`/`RemoveAt`), `Diagnostics`, `Objects` (raw object-graph escape hatch), `Save`/`SaveAsync`, `SaveIncremental`/`SaveIncrementalAsync`, `HasEncryptedSource`. `PdfDocument.Compose(page => ...)` builds a new document from a fluent lambda.
+- **`PdfDocument`** — the hub. `PdfDocument.Open(path | Stream | ReadOnlyMemory<byte>, PdfOptions?)` (plus `OpenAsync`); `PdfDocument.ReadPageCount(...)` returns the declared page count without resolving pages (few reads — use on slow streams; `PdfOptions.StreamReadBufferSize` sizes the read window); instance surface: `Pages` (count/index/`Move`/`RemoveAt`), `Diagnostics`, `Objects` (raw object-graph escape hatch), `Save`/`SaveAsync`, `SaveIncremental`/`SaveIncrementalAsync`, `HasEncryptedSource`. `PdfDocument.Compose(page => ...)` builds a new document from a fluent lambda.
 - **`Pdf`** — one-line task verbs, mostly path-based: `Pdf.Merge(paths… | documents…)`, `Pdf.Split(document)` → `SplitResult.SaveAll("part-{n}.pdf")`, `Pdf.ExtractText`, `Pdf.FillForm`, `Pdf.FlattenForm`, `Pdf.Sign`, `Pdf.Verify`, `Pdf.Redact`, `Pdf.Compress`, `Pdf.EstimateCompression`, `Pdf.ValidatePdfA`, `Pdf.Linearize`, `Pdf.Stamp`, `Pdf.Rasterize`, `Pdf.FromImages`. `Merge`, `Split`, `ExtractText`, `FillForm`, `Sign`, `Compress`, `EstimateCompression` and `Rasterize` also have an `…Async` twin. Each is covered in its section below.
 
 A third name matters once you're *creating* a document as data rather than a one-shot lambda:

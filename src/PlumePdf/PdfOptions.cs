@@ -124,6 +124,17 @@ public sealed record PdfOptions
     public int MaxCrossReferencePrevChainLength { get; init; } = 1024;
 
     /// <summary>
+    /// The size, in bytes, of the read-ahead window a stream-backed source is read through:
+    /// <c>PdfDocument.Open(Stream)</c>, <c>PdfDocument.ReadPageCount(Stream)</c>, and a path
+    /// opened with <see cref="PreferStreamIo"/>. Each time a read falls outside the window,
+    /// one window is read from the stream at that position. Defaults to 64 KiB; values below
+    /// 4 KiB are raised to 4 KiB. A larger window means fewer, larger reads — useful on a
+    /// stream where each read is a network round trip — at the cost of reading more bytes
+    /// around each object. It has no effect on memory-mapped or in-memory sources.
+    /// </summary>
+    public int StreamReadBufferSize { get; init; } = 64 * 1024;
+
+    /// <summary>
     /// The maximum number of bytes the brute-force recovery scanner (the last rung of the
     /// recovery ladder) will examine before giving up. Defaults to <see cref="long.MaxValue"/>
     /// (scan the whole source) — tighten this when processing untrusted input under a time budget.

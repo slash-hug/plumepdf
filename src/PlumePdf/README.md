@@ -14,7 +14,7 @@ A fully-featured, high-performance, agent-forward PDF library for .NET, under Ap
 
 | Area | Members |
 |---|---|
-| Open | `PdfDocument.Open(string)`, `Open(Stream)`, `Open(ReadOnlyMemory<byte>)`, and `OpenAsync` variants |
+| Open | `PdfDocument.Open(string)`, `Open(Stream)`, `Open(ReadOnlyMemory<byte>)`, and `OpenAsync` variants; `PdfDocument.ReadPageCount(...)` for the page count alone |
 | Objects | `doc.Objects` — indexer by `IndirectReference`, `Trailer` |
 | Diagnostics | `doc.Diagnostics` — recoverable read deviations, never silent, never a throw for what's recoverable |
 | Save | `doc.Save(...)` / `SaveAsync(...)` — full rewrite; honors `PdfOptions.Deterministic` |
@@ -110,7 +110,7 @@ An in-house, pure-managed rasterizer (NativeAOT-safe, no native dependency): tex
 
 | Area | Behavior |
 |---|---|
-| Open | `PdfDocument.Open(path)` memory-maps the file and reads objects only when used; `Open(Stream)` reads a seekable stream through a small buffer. Files over 2 GiB work; one object too large for a single array (~2 GiB) resolves as null with `PLUME2061` |
+| Open | `PdfDocument.Open(path)` memory-maps the file and reads objects only when used; `Open(Stream)` reads a seekable stream through a small buffer (`PdfOptions.StreamReadBufferSize`, default 64 KiB) and resolves every page object. `PdfDocument.ReadPageCount(path \| Stream \| ReadOnlyMemory<byte>)` returns the declared page count from the cross-reference data and the root page-tree node alone — a handful of reads on a remote stream. Files over 2 GiB work; one object too large for a single array (~2 GiB) resolves as null with `PLUME2061` |
 | Save | A full `Save`, plain or `Optimize`, holds one stream payload at a time (a 2.67 GB scan saves in under 80 MB of managed heap); a linearized save and form flattening still hold every stream. Write to a different path — a full `Save`, sign, LTV or timestamp write over the open file buffers the whole source first, and refuses past 2 GiB (`PLUME1006`) |
 | Reading | `ExtractImages`/`ExtractText`/`Rasterize` read a page's streams for that call and let them go, so a full pass over a huge file holds one page at a time, with no batching or reopening (every image of a 2.2 GiB document extracts in about 200 MB of heap); non-stream objects and what you resolve through `doc.Objects` stay cached until the document is disposed (`docs/cookbook/large-files.md`) |
 
