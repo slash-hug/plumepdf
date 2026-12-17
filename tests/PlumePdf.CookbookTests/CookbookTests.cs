@@ -581,6 +581,10 @@ public partial class CookbookTests
         // begin-snippet: large-files
         const string path = "output/large-files-scan.pdf";
 
+        // Only the page count? ReadPageCount reads the cross-reference data and the root of
+        // the page tree, not the pages - a handful of reads, which matters on a remote stream.
+        var declaredPageCount = PdfDocument.ReadPageCount(path);
+
         // Open from a path: the file is memory-mapped and objects are read only when used,
         // so opening a multi-gigabyte file costs little memory. Files over 2 GiB work.
         int pageCount;
@@ -603,6 +607,7 @@ public partial class CookbookTests
         }
         // end-snippet
 
+        report.AppendLine($"Declared page count: {declaredPageCount}");
         report.AppendLine($"Pages: {pageCount}");
         report.AppendLine($"Images extracted: {imageCount}");
         using (var rewritten = PdfDocument.Open("output/large-files-rewritten.pdf"))

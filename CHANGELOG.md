@@ -7,6 +7,25 @@ only by diffing output. Entries land in the same change as the behavior they des
 
 ## [Unreleased]
 
+### Added
+
+- **`PdfDocument.ReadPageCount(path | Stream | ReadOnlyMemory<byte>)`** returns a document's page
+  count without resolving its pages. It reads the cross-reference data, the catalog and the root
+  page-tree node: 9 reads and 0.3% of the bytes on a 5,000-page, 101 MB test file whose page
+  objects are spread through it, where `Open` makes 1,259 reads covering 81%. The result is the
+  count the file declares; the page tree is walked only when that count is missing or impossible
+  (negative, not an integer, larger than the number of objects, or zero beside a non-empty
+  `/Kids`). A damaged file is still scanned whole first. (#109)
+- **`PdfOptions.StreamReadBufferSize`** sets the read window of a stream-backed open
+  (`Open(Stream)`, `ReadPageCount(Stream)`, a path with `PreferStreamIo`). The default stays
+  64 KiB; values below 4 KiB are raised to 4 KiB. (#109)
+
+### Fixed
+
+- **Docs: what `Open` reads.** The large-files recipe said opening an intact file costs its
+  cross-reference data. `Open` also resolves every page object, which on a stream can mean a
+  read per page. (#109)
+
 ## [1.0.0-preview.11] — 2026-12-07
 
 This release is about pages that rasterized with text or marks missing. `Rasterize` now draws

@@ -541,7 +541,7 @@ public sealed class PdfDocument : IDisposable
     {
         ArgumentNullException.ThrowIfNull(stream);
         var opts = options ?? PdfOptions.Default;
-        return OpenCore(new StreamByteSource(stream), null, opts);
+        return OpenCore(new StreamByteSource(stream, bufferSize: opts.StreamReadBufferSize), null, opts);
     }
 
     /// <summary>Opens a PDF document from an in-memory buffer.</summary>
@@ -552,6 +552,146 @@ public sealed class PdfDocument : IDisposable
     {
         var opts = options ?? PdfOptions.Default;
         return OpenCore(new StreamByteSource(data), null, opts);
+    }
+
+    /// <summary>
+    /// Reads a document's page count from a file path without resolving its pages: the
+    /// cross-reference data, the catalog and the root page-tree node are all that is read.
+    /// </summary>
+    /// <remarks>
+    /// The result is the count the file declares (the root <c>/Pages</c> node's <c>/Count</c>).
+    /// When that entry is missing or cannot be right, the page tree is walked instead, as
+    /// <see cref="Open(string, PdfOptions?)"/> does, and the walked count is returned. A file
+    /// that declares a plausible but wrong count is not detected — use
+    /// <c>Open(...).Pages.Count</c> when the count must match the pages that can be read.
+    /// </remarks>
+    /// <param name="path">The file to read.</param>
+    /// <param name="options">Options controlling reading behavior. Defaults to <see cref="PdfOptions.Default"/>.</param>
+    /// <returns>The number of pages, or 0 when the document has no readable catalog or page tree.</returns>
+    /// <exception cref="PlumePdfException">The file's content could not be recovered as a PDF document.</exception>
+    /// <example>
+    /// <code>
+    /// int pages = PdfDocument.ReadPageCount("report.pdf");
+    /// </code>
+    /// </example>
+    public static int ReadPageCount(string path, PdfOptions? options = null)
+    {
+        ArgumentException.ThrowIfNullOrEmpty(path);
+        var opts = options ?? PdfOptions.Default;
+        return ReadPageCountCore(OpenPathSource(path, opts), opts);
+    }
+
+    /// <summary>
+    /// Reads a document's page count from a seekable stream without resolving its pages —
+    /// a handful of reads whatever the page count, which is what a slow remote stream needs.
+    /// PlumePDF does not take ownership of <paramref name="stream"/>.
+    /// </summary>
+    /// <remarks>
+    /// The result is the count the file declares (the root <c>/Pages</c> node's <c>/Count</c>).
+    /// When that entry is missing or cannot be right, the page tree is walked instead, as
+    /// <see cref="Open(Stream, PdfOptions?)"/> does, and the walked count is returned. A file
+    /// that declares a plausible but wrong count is not detected. A file whose cross-reference
+    /// data is damaged is still scanned in full before the count can be read.
+    /// Deviations tolerated while reading are not reported: there is no document to carry them.
+    /// </remarks>
+    /// <param name="stream">A seekable, readable stream holding the whole document from position 0.</param>
+    /// <param name="options">Options controlling reading behavior. Defaults to <see cref="PdfOptions.Default"/>.</param>
+    /// <returns>The number of pages, or 0 when the document has no readable catalog or page tree.</returns>
+    /// <exception cref="PlumePdfException">The stream's content could not be recovered as a PDF document.</exception>
+    /// <example>
+    /// <code>
+    /// using Stream blob = OpenRemoteSeekableStream();
+    /// int pages = PdfDocument.ReadPageCount(blob, PdfOptions.Default with { StreamReadBufferSize = 256 * 1024 });
+    /// </code>
+    /// </example>
+    public static int ReadPageCount(Stream stream, PdfOptions? options = null)
+    {
+        ArgumentNullException.ThrowIfNull(stream);
+        var opts = options ?? PdfOptions.Default;
+        return ReadPageCountCore(new StreamByteSource(stream, bufferSize: opts.StreamReadBufferSize), opts);
+    }
+
+    /// <summary>Reads a document's page count from an in-memory buffer without resolving its pages.</summary>
+    /// <remarks>
+    /// The result is the count the file declares (the root <c>/Pages</c> node's <c>/Count</c>);
+    /// the page tree is walked only when that entry is missing or cannot be right.
+    /// </remarks>
+    /// <param name="data">The complete document bytes.</param>
+    /// <param name="options">Options controlling reading behavior. Defaults to <see cref="PdfOptions.Default"/>.</param>
+    /// <returns>The number of pages, or 0 when the document has no readable catalog or page tree.</returns>
+    /// <exception cref="PlumePdfException">The buffer's content could not be recovered as a PDF document.</exception>
+    public static int ReadPageCount(ReadOnlyMemory<byte> data, PdfOptions? options = null)
+    {
+        var opts = options ?? PdfOptions.Default;
+        return ReadPageCountCore(new StreamByteSource(data), opts);
+    }
+
+    // Takes ownership of source: it is disposed on every path (a stream the caller owns is
+    // not closed by that - StreamByteSource only closes streams it was told it owns).
+    private static int ReadPageCountCore(ByteSource source, PdfOptions options)
+    {
+        try
+        {
+            var diagnostics = new DiagnosticCollection();
+            var opened = ReadStructure(source, options, diagnostics);
+            if (TryReadDeclaredPageCount(opened) is { } declared)
+            {
+                return declared;
+            }
+
+            // No usable declared count: walk the tree exactly as Open does. Disposing the
+            // document disposes the source too, which is harmless to repeat below.
+            using var document = Construct(source, null, options, diagnostics, opened);
+            return document.Pages.Count;
+        }
+        finally
+        {
+            source.Dispose();
+        }
+    }
+
+    // The declared count is used only when nothing about it is implausible: the catalog and
+    // the root node resolve, /Count is a non-negative integer no larger than the number of
+    // objects the file holds, and a zero count does not sit beside a non-empty /Kids.
+    // Anything else returns null and the caller walks the tree.
+    private static int? TryReadDeclaredPageCount(OpenedStructure opened)
+    {
+        var resolver = opened.Resolver;
+        if (!opened.Table.Trailer.TryGetValue(PdfName.Root, out var rootValue) || rootValue is not PdfReference rootRef
+            || resolver.Resolve(rootRef.Target) is not PdfDictionary catalog
+            || !catalog.TryGetValue(PdfName.Get("Pages"), out var pagesValue) || pagesValue is not PdfReference pagesRef
+            || resolver.Resolve(pagesRef.Target) is not PdfDictionary pages
+            || !pages.TryGetValue(PdfName.Get("Count"), out var countValue))
+        {
+            return null;
+        }
+
+        if (countValue is PdfReference countRef)
+        {
+            countValue = resolver.Resolve(countRef.Target);
+        }
+
+        if (countValue is not PdfNumber { IsInteger: true } number || !number.TryToInt32(out var count)
+            || count < 0 || count > opened.Table.EntriesByObjectNumber.Count)
+        {
+            return null;
+        }
+
+        if (count == 0)
+        {
+            var kids = pages.TryGetValue(PdfName.Get("Kids"), out var kidsValue) ? kidsValue : null;
+            if (kids is PdfReference kidsRef)
+            {
+                kids = resolver.Resolve(kidsRef.Target);
+            }
+
+            if (kids is PdfArray { Count: > 0 })
+            {
+                return null;
+            }
+        }
+
+        return count;
     }
 
     /// <summary>
@@ -1039,7 +1179,7 @@ public sealed class PdfDocument : IDisposable
     {
         if (options.PreferStreamIo)
         {
-            return new StreamByteSource(SourceFile.OpenRead(path), ownsStream: true);
+            return new StreamByteSource(SourceFile.OpenRead(path), ownsStream: true, bufferSize: options.StreamReadBufferSize);
         }
 
         try
@@ -1050,7 +1190,7 @@ public sealed class PdfDocument : IDisposable
         {
             // Empty file, or the platform/filesystem couldn't memory-map it: fall back to
             // buffered stream I/O rather than failing outright.
-            return new StreamByteSource(SourceFile.OpenRead(path), ownsStream: true);
+            return new StreamByteSource(SourceFile.OpenRead(path), ownsStream: true, bufferSize: options.StreamReadBufferSize);
         }
     }
 
@@ -1059,40 +1199,56 @@ public sealed class PdfDocument : IDisposable
         var diagnostics = new DiagnosticCollection();
         try
         {
-            var table = CrossReferenceReader.ReadWithRecovery(source, options, diagnostics);
-            var resolver = new ObjectResolver(source, table, options, diagnostics);
-            var hasEncryptedSource = table.Trailer.ContainsKey(PdfName.Encrypt);
-            int? rawPermissions = null;
-            StandardSecurityHandler? securityHandler = null;
-            if (hasEncryptedSource)
-            {
-                var validated = ValidateEncryption(resolver, table.Trailer, options);
-                rawPermissions = validated?.Permissions;
-                securityHandler = validated?.Handler;
-            }
-
-            // The allocator's starting point must clear every object number this
-            // document is already known to use, which is not always table.Trailer's own /Size —
-            // a lenient/recovered table can have a real maximum object number the declared
-            // /Size undercounts. Taking the max of both, rather than trusting /Size alone, is
-            // what the AllocatorTests "collision with existing numbers" case guards.
-            var highestKnownNumber = table.EntriesByObjectNumber.Count == 0 ? 0 : table.EntriesByObjectNumber.Keys.Max();
-            var declaredSize = table.Trailer.TryGetValue(PdfName.Size, out var sizeValue) && sizeValue is PdfNumber { IsInteger: true } size && size.TryToInt32(out var sizeInt) ? sizeInt : 0;
-            var nextObjectNumber = Math.Max(highestKnownNumber + 1, Math.Max(declaredSize, 0));
-            // ISO 32000-1 §7.5.4: a free entry whose generation reached 65535 must never be
-            // reused — but CrossReferenceEntry does not retain the free generation, so the
-            // only always-safe policy is to reuse NO free-list numbers at all and allocate
-            // monotonically past the highest known number. Slightly less
-            // compact output; never a resurrected-object collision.
-            int[] freeObjectNumbers = [];
-
-            return new PdfDocument(source, openPath, resolver, options, diagnostics, hasEncryptedSource, table.StartXrefOffset, nextObjectNumber, freeObjectNumbers, rawPermissions, securityHandler);
+            return Construct(source, openPath, options, diagnostics, ReadStructure(source, options, diagnostics));
         }
         catch
         {
             source.Dispose();
             throw;
         }
+    }
+
+    // What reading a source costs before any page is touched: its cross-reference data and,
+    // for an encrypted source, the authenticated security handler attached to the resolver.
+    private readonly record struct OpenedStructure(CrossReferenceTable Table, ObjectResolver Resolver, bool HasEncryptedSource, int? RawPermissions, StandardSecurityHandler? SecurityHandler);
+
+    private static OpenedStructure ReadStructure(ByteSource source, PdfOptions options, DiagnosticCollection diagnostics)
+    {
+        var table = CrossReferenceReader.ReadWithRecovery(source, options, diagnostics);
+        var resolver = new ObjectResolver(source, table, options, diagnostics);
+        var hasEncryptedSource = table.Trailer.ContainsKey(PdfName.Encrypt);
+        int? rawPermissions = null;
+        StandardSecurityHandler? securityHandler = null;
+        if (hasEncryptedSource)
+        {
+            var validated = ValidateEncryption(resolver, table.Trailer, options);
+            rawPermissions = validated?.Permissions;
+            securityHandler = validated?.Handler;
+        }
+
+        return new OpenedStructure(table, resolver, hasEncryptedSource, rawPermissions, securityHandler);
+    }
+
+    private static PdfDocument Construct(ByteSource source, string? openPath, PdfOptions options, DiagnosticCollection diagnostics, OpenedStructure opened)
+    {
+        var table = opened.Table;
+
+        // The allocator's starting point must clear every object number this
+        // document is already known to use, which is not always table.Trailer's own /Size —
+        // a lenient/recovered table can have a real maximum object number the declared
+        // /Size undercounts. Taking the max of both, rather than trusting /Size alone, is
+        // what the AllocatorTests "collision with existing numbers" case guards.
+        var highestKnownNumber = table.EntriesByObjectNumber.Count == 0 ? 0 : table.EntriesByObjectNumber.Keys.Max();
+        var declaredSize = table.Trailer.TryGetValue(PdfName.Size, out var sizeValue) && sizeValue is PdfNumber { IsInteger: true } size && size.TryToInt32(out var sizeInt) ? sizeInt : 0;
+        var nextObjectNumber = Math.Max(highestKnownNumber + 1, Math.Max(declaredSize, 0));
+        // ISO 32000-1 §7.5.4: a free entry whose generation reached 65535 must never be
+        // reused — but CrossReferenceEntry does not retain the free generation, so the
+        // only always-safe policy is to reuse NO free-list numbers at all and allocate
+        // monotonically past the highest known number. Slightly less
+        // compact output; never a resurrected-object collision.
+        int[] freeObjectNumbers = [];
+
+        return new PdfDocument(source, openPath, opened.Resolver, options, diagnostics, opened.HasEncryptedSource, table.StartXrefOffset, nextObjectNumber, freeObjectNumbers, opened.RawPermissions, opened.SecurityHandler);
     }
 
     // Authenticates against PdfOptions' passwords (throwing a coded PLUME4xxx exception if

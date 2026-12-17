@@ -14,7 +14,13 @@ namespace PlumePdf.IO;
 /// </summary>
 internal sealed class StreamByteSource : ByteSource
 {
-    private const int BufferSize = 64 * 1024;
+    /// <summary>The default read-ahead window, in bytes.</summary>
+    public const int DefaultBufferSize = 64 * 1024;
+
+    /// <summary>The smallest read-ahead window used, whatever was asked for.</summary>
+    public const int MinBufferSize = 4 * 1024;
+
+    private readonly int _bufferSize;
 
     private readonly Stream? _stream;
     private readonly bool _ownsStream;
@@ -29,7 +35,8 @@ internal sealed class StreamByteSource : ByteSource
     /// <summary>Wraps a seekable, readable <paramref name="stream"/>.</summary>
     /// <param name="stream">The stream to read from. Must support <see cref="Stream.CanSeek"/> and <see cref="Stream.CanRead"/>.</param>
     /// <param name="ownsStream">When <see langword="true"/>, <see cref="Dispose"/> also disposes <paramref name="stream"/>.</param>
-    public StreamByteSource(Stream stream, bool ownsStream = false)
+    /// <param name="bufferSize">The read-ahead window in bytes; raised to <see cref="MinBufferSize"/> when smaller.</param>
+    public StreamByteSource(Stream stream, bool ownsStream = false, int bufferSize = DefaultBufferSize)
     {
         ArgumentNullException.ThrowIfNull(stream);
         if (!stream.CanSeek)
@@ -45,7 +52,8 @@ internal sealed class StreamByteSource : ByteSource
         _stream = stream;
         _ownsStream = ownsStream;
         _length = stream.Length;
-        _buffer = ArrayPool<byte>.Shared.Rent(BufferSize);
+        _bufferSize = Math.Clamp(bufferSize, MinBufferSize, Array.MaxLength);
+        _buffer = ArrayPool<byte>.Shared.Rent(_bufferSize);
     }
 
     /// <summary>Wraps an in-memory buffer directly, with no streaming or buffering involved.</summary>
@@ -108,9 +116,9 @@ internal sealed class StreamByteSource : ByteSource
         _stream!.Position = position;
         _bufferStart = position;
         _bufferLength = 0;
-        while (_bufferLength < _buffer!.Length)
+        while (_bufferLength < _bufferSize)
         {
-            var read = _stream.Read(_buffer, _bufferLength, _buffer.Length - _bufferLength);
+            var read = _stream.Read(_buffer!, _bufferLength, _bufferSize - _bufferLength);
             if (read == 0)
             {
                 break;
